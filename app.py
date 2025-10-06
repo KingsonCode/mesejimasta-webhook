@@ -1,0 +1,131 @@
+import os
+import smtplib
+from datetime import datetime, timedelta
+
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+from models import Trial, User
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from utils import (
+    presign_installer,
+    send_onboarding_email,
+    sign_license,
+    verify_password_hash,
+)
+
+# Try absolute then relative import to appease both runtime & Pylance
+try:
+    from ratelimit import allow  # type: ignore
+except ImportError:  # pragma: no cover
+    from .ratelimit import allow  # type: ignore
+
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is not set")
+
+PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "https://mesejimasta-webhook.onrender.com")
+ALLOWED = os.getenv(
+    "CORS_ALLOWED_ORIGINS",
+    "http://localhost:3000,https://www.mesejimasta.com,https://production.mesejimasta.pages.dev,https://app.mesejimasta.com",
+)
+
+app = Flask(__name__)
+CORS(app, origins=[o.strip() for o in ALLOWED.split(",")], supports_credentials=True)
+
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# Avoid attribute refresh after commit; plus we still collect inside session
+Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+
+@app.get("/api/_health")
+def health():
+    return {"ok": True, "ts": datetime.utcnow().isoformat()}
+
+
+@app.post("/api/public/trial/initiate")
+def trial_initiate():
+    ip = request.headers.get("CF-Connecting-IP") or request.remote_addr or "0.0.0.0"
+    if not allow(ip, "trial-init", limit=5, window=300):
+        return jsonify({"error": "rate_limited"}), 429
+
+    data = request.get_json(force=True)
+    email = (data.get("email") or "").strip().lower()
+    platform = (data.get("platform") or "windows").lower()
+    agree = bool(data.get("agree_terms"))
+
+    if not email or not agree:
+        return jsonify({"error": "invalid_request"}), 400
+
+    with Session() as s:
+        user = s.execute(select(User).where(User.email == email)).scalar_one_or_none()
+        if user is None:
+            user = User(
+                email=email,
+                full_name=data.get("full_name") or "",
+                phone=data.get("phone") or "",
+            )
+            s.add(user)
+            s.flush()
+
+        trial = s.execute(select(Trial).where(Trial.user_id == user.id, Trial.status == "active")).scalar_one_or_none()
+
+        if trial is not None and trial.expires_at is not None and trial.expires_at < datetime.utcnow():
+            trial.status = "expired"
+            s.flush()
+            trial = None
+
+        if trial is None:
+            payload = f"{user.id}:{email}:{int(datetime.utcnow().timestamp())}"
+            license_token = sign_license(payload)
+            trial = Trial(
+                user_id=user.id,
+                quota=100,
+                consumed=0,
+                status="active",
+                issued_at=datetime.utcnow(),
+                expires_at=datetime.utcnow() + timedelta(days=7),
+                license_token=license_token,
+            )
+            s.add(trial)
+
+        download_url = presign_installer(platform)
+        s.commit()
+
+        # Collect before leaving session (prevents DetachedInstanceError)
+        token_to_email = trial.license_token or ""
+        resp = {
+            "license_token": trial.license_token,
+            "download_url": download_url,
+            "expires_at": trial.expires_at.isoformat() if trial.expires_at else None,
+            "messages_quota": trial.quota,
+        }
+
+    if token_to_email:
+        try:
+            send_onboarding_email(email, token_to_email)
+        except (smtplib.SMTPException, OSError, ConnectionError, TimeoutError):
+            # don't block response on email failures in public endpoint
+            pass
+
+    return jsonify(resp)
+
+
+@app.post("/api/public/auth/login")
+def public_login():
+    data = request.get_json(force=True)
+    email = (data.get("email") or "").strip().lower()
+    pwd = data.get("password") or ""
+
+    with Session() as s:
+        user = s.execute(select(User).where(User.email == email)).scalar_one_or_none()
+        if user is None or not user.password_hash or not verify_password_hash(pwd, user.password_hash):
+            return jsonify({"error": "invalid_credentials"}), 401
+
+    return jsonify(
+        {
+            "access_token": "placeholder",
+            "redirect": f"https://app.mesejimasta.com/login?email={email}",
+        }
+    )
