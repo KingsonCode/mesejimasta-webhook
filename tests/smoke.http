@@ -1,0 +1,20 @@
+### Health
+GET http://localhost:8788/api/_health
+
+### Initiate trial
+POST http://localhost:8788/api/public/trial/initiate
+Content-Type: application/json
+
+{
+  "email": "nickson+k{{timestamp}}@mesejimasta.com",
+  "full_name": "Nickson K.",
+  "phone": "+255712000000",
+  "platform": "windows",
+  "agree_terms": true
+}
+
+### Login (expect 401 unless password set)
+POST http://localhost:8788/api/public/auth/login
+Content-Type: application/json
+
+{ "email": "nickson@mesejimasta.com", "password": "wrong" }
