@@ -1,13 +1,13 @@
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
-import uuid
 
 # revision identifiers, used by Alembic.
 revision = "0001_users_and_trials"
 down_revision = None
 branch_labels = None
 depends_on = None
+
 
 def upgrade():
     op.create_table(
@@ -33,6 +33,7 @@ def upgrade():
         sa.Column("license_token", sa.Text(), unique=True),
     )
     op.create_index("ix_trials_user_id", "trials", ["user_id"], unique=False)
+
 
 def downgrade():
     op.drop_table("trials")

@@ -1,20 +1,64 @@
-### Health
-GET http://localhost:8788/api/_health
+﻿@baseUrl = https://<YOUR-PROD-WEBHOOK-BASE>
+@trialEmail = nick+smoke@mesejimasta.com
+@loginEmail = nick@login.dev
+@loginPassword = P@ssw0rd!
+GET {{baseUrl}}/api/_health
 
-### Initiate trial
-POST http://localhost:8788/api/public/trial/initiate
+> {%
+client.assert(response.status === 200, "Health must be 200");
+client.assert(response.body.ok === true, "ok must be true");
+%}
+
+### 2) Trial initiate  run 1
+# @name trial1
+POST {{baseUrl}}/api/public/trial/initiate
 Content-Type: application/json
 
 {
-  "email": "nickson+k{{timestamp}}@mesejimasta.com",
-  "full_name": "Nickson K.",
-  "phone": "+255712000000",
-  "platform": "windows",
-  "agree_terms": true
+  "email": "{{trialEmail}}",
+  "full_name": "Smoke Tester",
+  "agree_terms": true,
+  "platform": "windows"
 }
 
-### Login (expect 401 unless password set)
-POST http://localhost:8788/api/public/auth/login
+> {%
+client.assert(response.status === 200, "trial1 must be 200");
+client.assert(!!response.body.license_token, "license_token missing");
+client.assert(!!response.body.download_url, "download_url missing");
+client.assert(response.body.messages_quota === 100, "messages_quota should be 100");
+client.global.set("token1", response.body.license_token);
+%}
+
+### 3) Trial initiate  run 2 (idempotent)
+# @name trial2
+POST {{baseUrl}}/api/public/trial/initiate
 Content-Type: application/json
 
-{ "email": "nickson@mesejimasta.com", "password": "wrong" }
+{
+  "email": "{{trialEmail}}",
+  "full_name": "Smoke Tester",
+  "agree_terms": true,
+  "platform": "windows"
+}
+
+> {%
+client.assert(response.status === 200, "trial2 must be 200");
+client.assert(!!response.body.license_token, "license_token missing");
+client.assert(response.body.license_token === client.global.get("token1"),
+  "license_token should be identical for the same email");
+%}
+
+### 4) Public login
+# @name login
+POST {{baseUrl}}/api/public/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{loginEmail}}",
+  "password": "{{loginPassword}}"
+}
+
+> {%
+client.assert(response.status === 200, "login must be 200");
+client.assert(!!response.body.redirect, "redirect missing");
+%}

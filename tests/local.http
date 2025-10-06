@@ -1,0 +1,41 @@
+﻿@base = http://localhost:8788
+
+### Health
+# @name health_local
+GET {{base}}/api/_health
+
+> {%
+client.assert(response.status === 200, "Health must be 200");
+%}
+
+### Initiate trial (unique email)
+# @name trial_local
+POST {{base}}/api/public/trial/initiate
+Content-Type: application/json
+
+{
+  "email": "nickson+k{{$timestamp}}@mesejimasta.com",
+  "full_name": "Nickson K.",
+  "phone": "+255712000000",
+  "platform": "windows",
+  "agree_terms": true
+}
+
+> {%
+client.assert(response.status === 200, "trial must be 200");
+client.assert(!!response.body.license_token, "license_token missing");
+%}
+
+### Login (expect 401 unless seeded)
+# @name login_local_401
+POST {{base}}/api/public/auth/login
+Content-Type: application/json
+
+{
+  "email": "nickson@mesejimasta.com",
+  "password": "wrong"
+}
+
+> {%
+client.assert(response.status === 401, "should be 401 when password is wrong / not set");
+%}
