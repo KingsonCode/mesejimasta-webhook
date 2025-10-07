@@ -1,3 +1,4 @@
+# utils.py
 from __future__ import annotations
 
 import base64
@@ -10,17 +11,21 @@ from email.message import EmailMessage
 import boto3
 from werkzeug.security import check_password_hash, generate_password_hash
 
+# ====== Secrets / Config ======
 SECRET = os.getenv("LICENSE_SIGNING_SECRET", "dev-secret")
 
 # R2 / CDN config
 R2_ENDPOINT = os.getenv("R2_ENDPOINT")
 R2_REGION = os.getenv("R2_REGION", "auto")
-R2_KEY = os.getenv("R2_ACCESS_KEY_ID")
-R2_SECRET = os.getenv("R2_SECRET_ACCESS_KEY")
+R2_ACCESS_KEY_ID = os.getenv("R2_ACCESS_KEY_ID")
+R2_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY")
 R2_BUCKET = os.getenv("R2_BUCKET", "mesejimasta")
-CDN_BASE = os.getenv("R2_PUBLIC_BASEURL", "https://cdn.mesejimasta.com")
+
+# Ruhusu majina yote mawili; tumia R2_PUBLIC_BASE kama primary
+CDN_BASE = os.getenv("R2_PUBLIC_BASE") or os.getenv("R2_PUBLIC_BASEURL") or "https://cdn.mesejimasta.com"
 
 
+# ====== Password helpers ======
 def make_password_hash(raw: str) -> str:
     return generate_password_hash(raw)
 
@@ -29,11 +34,13 @@ def verify_password_hash(raw: str, hashed: str) -> bool:
     return check_password_hash(hashed, raw)
 
 
+# ====== License signing ======
 def sign_license(payload: str) -> str:
     sig = hmac.new(SECRET.encode(), payload.encode(), hashlib.sha256).digest()
     return base64.urlsafe_b64encode(payload.encode() + b"." + sig).decode()
 
 
+# ====== R2 helpers ======
 def _endpoint_url(val: str | None) -> str | None:
     """Normalize R2 endpoint to a full URL or return None."""
     if not val:
@@ -48,42 +55,71 @@ def _s3_client():
     return boto3.client(
         "s3",
         endpoint_url=_endpoint_url(R2_ENDPOINT),
-        aws_access_key_id=R2_KEY,
-        aws_secret_access_key=R2_SECRET,
+        aws_access_key_id=R2_ACCESS_KEY_ID,
+        aws_secret_access_key=R2_SECRET_ACCESS_KEY,
         region_name=R2_REGION,
     )
 
 
-def presign_installer(platform: str, expires: int = 3600) -> str:
-    """Return a presigned download URL if R2 creds exist, otherwise CDN fallback."""
-    if not (R2_ENDPOINT and R2_KEY and R2_SECRET):
-        filename = {
-            "windows": "MesejiMasta-Setup.exe",
-            "mac": "MesejiMasta-Installer.dmg",
-            "linux": "MesejiMasta.AppImage",
-        }.get(platform, "MesejiMasta-Setup.exe")
-        return f"{CDN_BASE}/downloads/{filename}"
+# ====== Downloads presign (GET + HEAD) ======
+def presign_installer(platform: str, *, get_expires: int = 3600, head_expires: int = 300) -> dict[str, str | None]:
+    """
+    Rejesha presigned URLs kwa GET na HEAD ili smoke tests zifanye kazi bila kupakua faili lote.
+    Ikiwa R2 haijaconfigure, tunarudisha CDN fallback kwa GET tu (HEAD itakuwa None).
+
+    Returns: {"get": <url>, "head": <url_or_None>}
+    """
+    # Canonical mapping ya majina ya faili
+    key_map = {
+        "windows": "downloads/MesejiMasta-Setup.exe",
+        "macos": "downloads/MesejiMasta-mac.dmg",  # macOS ni .dmg
+        "linux": "downloads/mesejimasta-linux.AppImage",
+    }
+    # Fallback filenames kwa CDN (zinapatana na key_map)
+    cdn_file = {
+        "windows": "MesejiMasta-Setup.exe",
+        "macos": "MesejiMasta-mac.dmg",
+        "linux": "mesejimasta-linux.AppImage",
+    }
+
+    if platform not in key_map:
+        raise ValueError(f"unsupported platform: {platform}")
+
+    # Kama R2 creds hazipo, rudi CDN public URL
+    if not (R2_ENDPOINT and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY and R2_BUCKET):
+        filename = cdn_file[platform]
+        return {
+            "get": f"{CDN_BASE}/downloads/{filename}",
+            "head": None,
+        }
 
     s3 = _s3_client()
-    key = {
-        "windows": "downloads/MesejiMasta-Setup.exe",
-        "mac": "downloads/MesejiMasta-Installer.dmg",
-        "linux": "downloads/MesejiMasta.AppImage",
-    }.get(platform, "downloads/MesejiMasta-Setup.exe")
+    key = key_map[platform]
 
-    return s3.generate_presigned_url(
+    get_url = s3.generate_presigned_url(
         "get_object",
         Params={
             "Bucket": R2_BUCKET,
             "Key": key,
             "ResponseContentDisposition": "attachment",
         },
-        ExpiresIn=expires,
+        ExpiresIn=get_expires,
+        HttpMethod="GET",
     )
 
+    head_url = s3.generate_presigned_url(
+        "head_object",
+        Params={"Bucket": R2_BUCKET, "Key": key},
+        ExpiresIn=head_expires,
+        HttpMethod="HEAD",
+    )
 
+    return {"get": get_url, "head": head_url}
+
+
+# ====== Email ======
 def send_onboarding_email(to_email: str, license_token: str) -> None:
-    """Send a simple onboarding email; no-op if SMTP envs are missing."""
+    """Tuma onboarding email; no-op ikiwa env za SMTP hazijajazwa."""
     host = os.getenv("SMTP_HOST")
     port = int(os.getenv("SMTP_PORT", "587"))
     user = os.getenv("SMTP_USER")

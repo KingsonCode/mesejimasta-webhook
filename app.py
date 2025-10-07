@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import logging
 import os
 import smtplib
@@ -100,7 +102,7 @@ def _health_env():
 def trial_initiate():
     ip = request.headers.get("CF-Connecting-IP") or request.remote_addr or "0.0.0.0"
 
-    # 👉 switched to fixed-window on Redis (prefer_sliding=False)
+    # Fixed-window on Redis (prefer_sliding=False) to match soak-test expectations
     if not allow(ip, "trial-init", limit=5, window=300, prefer_sliding=False):
         return jsonify({"error": "rate_limited"}), 429
 
@@ -148,11 +150,18 @@ def trial_initiate():
 
         # ---- presign guarded (no 500s) ----
         try:
-            download_url = presign_installer(platform)
+            presigned = presign_installer(platform)  # may be str OR {"get": "...", "head": "..."}
+            if isinstance(presigned, dict):
+                download_url = presigned.get("get") or ""
+                download_head_url = presigned.get("head")
+            else:
+                download_url = presigned
+                download_head_url = None
         except Exception:
             app.logger.exception("presign_installer failed for platform=%s", platform)
             # fallback: public URL (keeps users unblocked)
             download_url = f"{os.getenv('PUBLIC_BASE_URL', 'https://mesejimasta.com')}/download/{platform}"
+            download_head_url = None
 
         s.commit()
 
@@ -161,6 +170,8 @@ def trial_initiate():
         resp = {
             "license_token": trial.license_token,
             "download_url": download_url,
+            # expose head URL for smoke tests if available
+            **({"download_head_url": download_head_url} if download_head_url else {}),
             "expires_at": trial.expires_at.isoformat() if trial.expires_at else None,
             "messages_quota": trial.quota,
         }
