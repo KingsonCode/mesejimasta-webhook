@@ -14,18 +14,23 @@ from utils import (
     verify_password_hash,
 )
 
-# Try absolute then relative import to appease both runtime & Pylance
+# ---- Rate limit import: absolute → relative fallback (hupunguza Pylance tantrums) ----
 try:
     from ratelimit import allow  # type: ignore
 except ImportError:  # pragma: no cover
     from .ratelimit import allow  # type: ignore
 
 
+# ===== Config & App =====
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is not set")
 
-PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "https://mesejimasta-webhook.onrender.com")
+PUBLIC_BASE = os.getenv(
+    "PUBLIC_BASE_URL",
+    "https://mesejimasta-webhook.onrender.com",
+)
+
 ALLOWED = os.getenv(
     "CORS_ALLOWED_ORIGINS",
     "http://localhost:3000,https://www.mesejimasta.com,https://production.mesejimasta.pages.dev,https://app.mesejimasta.com",
@@ -34,16 +39,55 @@ ALLOWED = os.getenv(
 app = Flask(__name__)
 CORS(app, origins=[o.strip() for o in ALLOWED.split(",")], supports_credentials=True)
 
+# SQLAlchemy engine/session
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-# Avoid attribute refresh after commit; plus we still collect inside session
 Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
+# ===== Health & Info =====
+@app.get("/")
+def root_info():
+    return jsonify({"name": "MesejiMasta API", "ok": True, "version": "v0"})
+
+
+@app.get("/health")
+def health_alias():
+    return jsonify({"ok": True, "note": "use /healthz for Render checks"})
+
+
+@app.get("/healthz")
+def healthz():
+    # simple uptime-ish ping
+    return jsonify(
+        {
+            "ok": True,
+            "service": "MesejiMasta",
+            "env": "production",
+            "uptime_seconds": int((datetime.utcnow() - datetime.utcfromtimestamp(0)).total_seconds()),
+        }
+    )
+
+
 @app.get("/api/_health")
-def health():
+def api_health():
     return {"ok": True, "ts": datetime.utcnow().isoformat()}
 
 
+# Newly added: explicit simple health (you probed this path)
+@app.get("/_health")
+def _health_simple():
+    return {"ok": True}, 200
+
+
+# Newly added: environment presence check (no secrets exposed)
+@app.get("/api/_health/env")
+def _health_env():
+    keys = ["DATABASE_URL", "SMTP_HOST", "PESAPAL_CONSUMER_KEY", "R2_ENDPOINT", "SENTRY_DSN"]
+    present = {k: bool(os.environ.get(k)) for k in keys}
+    return {"ok": True, "envPresent": present}, 200
+
+
+# ===== Public endpoints =====
 @app.post("/api/public/trial/initiate")
 def trial_initiate():
     ip = request.headers.get("CF-Connecting-IP") or request.remote_addr or "0.0.0.0"
@@ -69,6 +113,7 @@ def trial_initiate():
             s.add(user)
             s.flush()
 
+        # de-activate expired trial if any
         trial = s.execute(select(Trial).where(Trial.user_id == user.id, Trial.status == "active")).scalar_one_or_none()
 
         if trial is not None and trial.expires_at is not None and trial.expires_at < datetime.utcnow():
@@ -76,6 +121,7 @@ def trial_initiate():
             s.flush()
             trial = None
 
+        # (re)issue if none active
         if trial is None:
             payload = f"{user.id}:{email}:{int(datetime.utcnow().timestamp())}"
             license_token = sign_license(payload)
@@ -93,7 +139,7 @@ def trial_initiate():
         download_url = presign_installer(platform)
         s.commit()
 
-        # Collect before leaving session (prevents DetachedInstanceError)
+        # collect safely before session closes
         token_to_email = trial.license_token or ""
         resp = {
             "license_token": trial.license_token,
@@ -125,7 +171,7 @@ def public_login():
 
     return jsonify(
         {
-            "access_token": "placeholder",
+            "access_token": "placeholder",  # TODO: issue real token
             "redirect": f"https://app.mesejimasta.com/login?email={email}",
         }
     )
