@@ -148,20 +148,13 @@ def trial_initiate():
             )
             s.add(trial)
 
-        # ---- presign guarded (no 500s) ----
+        # ---- presign guarded (GET only; no HEAD) ----
         try:
-            presigned = presign_installer(platform)  # may be str OR {"get": "...", "head": "..."}
-            if isinstance(presigned, dict):
-                download_url = presigned.get("get") or ""
-                download_head_url = presigned.get("head")
-            else:
-                download_url = presigned
-                download_head_url = None
+            download_url = presign_installer(platform)  # returns str (GET URL)
         except Exception:
             app.logger.exception("presign_installer failed for platform=%s", platform)
             # fallback: public URL (keeps users unblocked)
             download_url = f"{os.getenv('PUBLIC_BASE_URL', 'https://mesejimasta.com')}/download/{platform}"
-            download_head_url = None
 
         s.commit()
 
@@ -170,8 +163,6 @@ def trial_initiate():
         resp = {
             "license_token": trial.license_token,
             "download_url": download_url,
-            # expose head URL for smoke tests if available
-            **({"download_head_url": download_head_url} if download_head_url else {}),
             "expires_at": trial.expires_at.isoformat() if trial.expires_at else None,
             "messages_quota": trial.quota,
         }

@@ -61,60 +61,38 @@ def _s3_client():
     )
 
 
-# ====== Downloads presign (GET + HEAD) ======
-def presign_installer(platform: str, *, get_expires: int = 3600, head_expires: int = 300) -> dict[str, str | None]:
+# ====== Downloads presign (GET only) ======
+def presign_installer(platform: str, expires: int = 3600) -> str:
     """
-    Rejesha presigned URLs kwa GET na HEAD ili smoke tests zifanye kazi bila kupakua faili lote.
-    Ikiwa R2 haijaconfigure, tunarudisha CDN fallback kwa GET tu (HEAD itakuwa None).
-
-    Returns: {"get": <url>, "head": <url_or_None>}
+    Return a single presigned GET URL. We avoid presigned HEAD because R2 often 400s it.
+    For smoke probes, call GET with --range on this same URL.
     """
-    # Canonical mapping ya majina ya faili
+    # Canonical mapping ya majina/paths
     key_map = {
-        "windows": "downloads/MesejiMasta-Setup.exe",
-        "macos": "downloads/MesejiMasta-mac.dmg",  # macOS ni .dmg
-        "linux": "downloads/mesejimasta-linux.AppImage",
+        "windows": ("downloads/MesejiMasta-Setup.exe", "MesejiMasta-Setup.exe"),
+        "macos": ("downloads/MesejiMasta-mac.dmg", "MesejiMasta-mac.dmg"),
+        "linux": ("downloads/mesejimasta-linux.AppImage", "mesejimasta-linux.AppImage"),
     }
-    # Fallback filenames kwa CDN (zinapatana na key_map)
-    cdn_file = {
-        "windows": "MesejiMasta-Setup.exe",
-        "macos": "MesejiMasta-mac.dmg",
-        "linux": "mesejimasta-linux.AppImage",
-    }
-
-    if platform not in key_map:
-        raise ValueError(f"unsupported platform: {platform}")
+    obj = key_map.get(platform, key_map["windows"])
 
     # Kama R2 creds hazipo, rudi CDN public URL
     if not (R2_ENDPOINT and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY and R2_BUCKET):
-        filename = cdn_file[platform]
-        return {
-            "get": f"{CDN_BASE}/downloads/{filename}",
-            "head": None,
-        }
+        _, filename = obj
+        return f"{CDN_BASE}/downloads/{filename}"
 
     s3 = _s3_client()
-    key = key_map[platform]
+    key, _ = obj
 
-    get_url = s3.generate_presigned_url(
+    return s3.generate_presigned_url(
         "get_object",
         Params={
             "Bucket": R2_BUCKET,
             "Key": key,
             "ResponseContentDisposition": "attachment",
         },
-        ExpiresIn=get_expires,
+        ExpiresIn=expires,
         HttpMethod="GET",
     )
-
-    head_url = s3.generate_presigned_url(
-        "head_object",
-        Params={"Bucket": R2_BUCKET, "Key": key},
-        ExpiresIn=head_expires,
-        HttpMethod="HEAD",
-    )
-
-    return {"get": get_url, "head": head_url}
 
 
 # ====== Email ======
