@@ -24,6 +24,9 @@ R2_BUCKET = os.getenv("R2_BUCKET", "mesejimasta")
 # Ruhusu majina yote mawili; tumia R2_PUBLIC_BASE kama primary
 CDN_BASE = os.getenv("R2_PUBLIC_BASE") or os.getenv("R2_PUBLIC_BASEURL") or "https://cdn.mesejimasta.com"
 
+# Toggle: ondoa ResponseContentDisposition kwenye presign wakati wa staging/smoke
+DISABLE_RESP_DISP = os.getenv("DISABLE_RESP_DISP", "").lower() in {"1", "true", "yes"}
+
 
 # ====== Password helpers ======
 def make_password_hash(raw: str) -> str:
@@ -64,35 +67,39 @@ def _s3_client():
 # ====== Downloads presign (GET only) ======
 def presign_installer(platform: str, expires: int = 3600) -> str:
     """
-    Return a single presigned GET URL. We avoid presigned HEAD because R2 often 400s it.
-    For smoke probes, call GET with --range on this same URL.
+    Return a single presigned GET URL. Avoid HEAD (R2 mara nyingi 403/400).
+    Kwa smoke, tumia short GET (max-time) badala ya Range.
     """
-    # Canonical mapping ya majina/paths
     key_map = {
-        "windows": ("downloads/MesejiMasta-Setup.exe", "MesejiMasta-Setup.exe"),
-        "macos": ("downloads/MesejiMasta-mac.dmg", "MesejiMasta-mac.dmg"),
-        "linux": ("downloads/mesejimasta-linux.AppImage", "mesejimasta-linux.AppImage"),
+        "windows": "downloads/MesejiMasta-Setup.exe",
+        "macos": "downloads/MesejiMasta-mac.dmg",
+        "linux": "downloads/mesejimasta-linux.AppImage",
     }
-    obj = key_map.get(platform, key_map["windows"])
+    key = key_map.get(platform, key_map["windows"])
 
-    # Kama R2 creds hazipo, rudi CDN public URL
+    # CDN fallback if no R2 creds
     if not (R2_ENDPOINT and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY and R2_BUCKET):
-        _, filename = obj
+        filename = key.split("/", 1)[1]
         return f"{CDN_BASE}/downloads/{filename}"
 
     s3 = _s3_client()
-    key, _ = obj
 
-    return s3.generate_presigned_url(
+    params = {"Bucket": R2_BUCKET, "Key": key}
+    # R2 inaweza kurudisha 400 kwenye ranged GET ikiwa header hii ipo;
+    # kwa staging/smoke weka DISABLE_RESP_DISP=1
+    if not DISABLE_RESP_DISP:
+        params["ResponseContentDisposition"] = "attachment"
+
+    url = s3.generate_presigned_url(
         "get_object",
-        Params={
-            "Bucket": R2_BUCKET,
-            "Key": key,
-            "ResponseContentDisposition": "attachment",
-        },
+        Params=params,
         ExpiresIn=expires,
         HttpMethod="GET",
     )
+
+    # Stability hint for Cloudflare R2
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}x-id=GetObject"
 
 
 # ====== Email ======
@@ -105,7 +112,7 @@ def send_onboarding_email(to_email: str, license_token: str) -> None:
     sender = os.getenv("SMTP_FROM", "MesejiMasta <no-reply@mesejimasta.com>")
 
     if not (host and user and pwd):
-        return  # dev no-op
+        return  # dev/staging no-op
 
     msg = EmailMessage()
     msg["Subject"] = "Karibu MesejiMasta — Ofa ya Meseji 100 Bure"
