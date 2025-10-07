@@ -1,3 +1,4 @@
+import logging
 import os
 import smtplib
 from datetime import datetime, timedelta
@@ -20,16 +21,15 @@ try:
 except ImportError:  # pragma: no cover
     from .ratelimit import allow  # type: ignore
 
+# ---- Logging to stdout (Render picks it up) ----
+logging.basicConfig(level=logging.INFO)
 
 # ===== Config & App =====
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is not set")
 
-PUBLIC_BASE = os.getenv(
-    "PUBLIC_BASE_URL",
-    "https://mesejimasta-webhook.onrender.com",
-)
+PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "https://mesejimasta-webhook.onrender.com")
 
 ALLOWED = os.getenv(
     "CORS_ALLOWED_ORIGINS",
@@ -57,7 +57,6 @@ def health_alias():
 
 @app.get("/healthz")
 def healthz():
-    # simple uptime-ish ping
     return jsonify(
         {
             "ok": True,
@@ -80,7 +79,18 @@ def _health_simple():
 
 @app.get("/api/_health/env")
 def _health_env():
-    keys = ["DATABASE_URL", "SMTP_HOST", "PESAPAL_CONSUMER_KEY", "R2_ENDPOINT", "SENTRY_DSN"]
+    keys = [
+        "DATABASE_URL",
+        "SMTP_HOST",
+        "PESAPAL_CONSUMER_KEY",
+        "SENTRY_DSN",
+        # R2 bits needed by presign_installer
+        "R2_ENDPOINT",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+        "R2_BUCKET",
+        "R2_PUBLIC_BASE",
+    ]
     present = {k: bool(os.environ.get(k)) for k in keys}
     return {"ok": True, "envPresent": present}, 200
 
@@ -134,7 +144,14 @@ def trial_initiate():
             )
             s.add(trial)
 
-        download_url = presign_installer(platform)
+        # ---- presign guarded (no 500s) ----
+        try:
+            download_url = presign_installer(platform)
+        except Exception:
+            app.logger.exception("presign_installer failed for platform=%s", platform)
+            # fallback: public URL (keeps users unblocked)
+            download_url = f"{os.getenv('PUBLIC_BASE_URL', 'https://mesejimasta.com')}/download/{platform}"
+
         s.commit()
 
         # collect safely before session closes
