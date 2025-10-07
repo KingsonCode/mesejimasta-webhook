@@ -108,11 +108,29 @@ def trial_initiate():
 
     data = request.get_json(force=True)
     email = (data.get("email") or "").strip().lower()
-    platform = (data.get("platform") or "windows").lower()
+    platform_raw = (data.get("platform") or "windows").lower()
     agree = bool(data.get("agree_terms"))
 
     if not email or not agree:
         return jsonify({"error": "invalid_request"}), 400
+
+    # ---- Platform whitelist + aliases ----
+    ALLOWED_PLATFORMS = {"windows", "macos", "linux"}
+    PLATFORM_ALIASES = {
+        "win": "windows",
+        "windows": "windows",
+        "mac": "macos",
+        "osx": "macos",
+        "macos": "macos",
+        "linux": "linux",
+        "ubuntu": "linux",
+        "debian": "linux",
+        "fedora": "linux",
+        "arch": "linux",
+    }
+    platform = PLATFORM_ALIASES.get(platform_raw, platform_raw)
+    if platform not in ALLOWED_PLATFORMS:
+        return jsonify({"error": "invalid_platform", "allowed": sorted(ALLOWED_PLATFORMS)}), 400
 
     with Session() as s:
         user = s.execute(select(User).where(User.email == email)).scalar_one_or_none()
