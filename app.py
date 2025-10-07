@@ -14,7 +14,7 @@ from utils import (
     verify_password_hash,
 )
 
-# ---- Rate limit import: absolute → relative fallback (hupunguza Pylance tantrums) ----
+# ---- Rate limit import: absolute → relative fallback ----
 try:
     from ratelimit import allow  # type: ignore
 except ImportError:  # pragma: no cover
@@ -73,13 +73,11 @@ def api_health():
     return {"ok": True, "ts": datetime.utcnow().isoformat()}
 
 
-# Newly added: explicit simple health (you probed this path)
 @app.get("/_health")
 def _health_simple():
     return {"ok": True}, 200
 
 
-# Newly added: environment presence check (no secrets exposed)
 @app.get("/api/_health/env")
 def _health_env():
     keys = ["DATABASE_URL", "SMTP_HOST", "PESAPAL_CONSUMER_KEY", "R2_ENDPOINT", "SENTRY_DSN"]
