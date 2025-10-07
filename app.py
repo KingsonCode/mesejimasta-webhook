@@ -99,7 +99,9 @@ def _health_env():
 @app.post("/api/public/trial/initiate")
 def trial_initiate():
     ip = request.headers.get("CF-Connecting-IP") or request.remote_addr or "0.0.0.0"
-    if not allow(ip, "trial-init", limit=5, window=300):
+
+    # 👉 switched to fixed-window on Redis (prefer_sliding=False)
+    if not allow(ip, "trial-init", limit=5, window=300, prefer_sliding=False):
         return jsonify({"error": "rate_limited"}), 429
 
     data = request.get_json(force=True)
