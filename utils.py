@@ -16,8 +16,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 SECRET = os.getenv("LICENSE_SIGNING_SECRET", "dev-secret")
 
 # R2 / CDN config
+# R2_ENDPOINT mfano: https://<account>.r2.cloudflarestorage.com  (USIweke bucket hapa)
 R2_ENDPOINT = os.getenv("R2_ENDPOINT")
-R2_REGION = os.getenv("R2_REGION", "auto")
+R2_REGION = (os.getenv("R2_REGION", "auto") or "auto").strip().lower()  # R2 hupenda "auto" (lowercase)
 R2_ACCESS_KEY_ID = os.getenv("R2_ACCESS_KEY_ID")
 R2_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY")
 R2_BUCKET = os.getenv("R2_BUCKET", "mesejimasta")
@@ -25,7 +26,7 @@ R2_BUCKET = os.getenv("R2_BUCKET", "mesejimasta")
 # Ruhusu majina yote mawili; tumia R2_PUBLIC_BASE kama primary
 CDN_BASE = os.getenv("R2_PUBLIC_BASE") or os.getenv("R2_PUBLIC_BASEURL") or "https://cdn.mesejimasta.com"
 
-# Toggle: ondoa ResponseContentDisposition kwenye presign wakati wa staging/smoke
+# Toggle: ondoa ResponseContentDisposition wakati wa staging/smoke
 DISABLE_RESP_DISP = os.getenv("DISABLE_RESP_DISP", "").lower() in {"1", "true", "yes"}
 
 
@@ -55,14 +56,19 @@ def _endpoint_url(val: str | None) -> str | None:
     return f"https://{v}"
 
 
-# --- badilisha _s3_client() ---
 def _s3_client():
+    """
+    Boto3 client configured for Cloudflare R2:
+    - SigV4
+    - Virtual-hosted style (https://<bucket>.<account>.r2.cloudflarestorage.com)
+    - Region 'auto'
+    """
     return boto3.client(
         "s3",
         endpoint_url=_endpoint_url(R2_ENDPOINT),  # e.g. https://<account>.r2.cloudflarestorage.com
         aws_access_key_id=R2_ACCESS_KEY_ID,
         aws_secret_access_key=R2_SECRET_ACCESS_KEY,
-        region_name=R2_REGION,  # "auto" kwa R2
+        region_name=R2_REGION,  # "auto"
         config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
     )
 
@@ -70,8 +76,7 @@ def _s3_client():
 # ====== Downloads presign (GET only) ======
 def presign_installer(platform: str, expires: int = 3600) -> str:
     """
-    Return a single presigned GET URL. Avoid HEAD (R2 mara nyingi 403/400).
-    Kwa smoke, tumia short GET (max-time) badala ya Range.
+    Return a single presigned GET URL. Avoid HEAD; kwa smoke tumia short GET (timeout).
     """
     key_map = {
         "windows": "downloads/MesejiMasta-Setup.exe",
@@ -80,7 +85,7 @@ def presign_installer(platform: str, expires: int = 3600) -> str:
     }
     key = key_map.get(platform, key_map["windows"])
 
-    # CDN fallback if no R2 creds
+    # CDN fallback kama hakuna R2 creds
     if not (R2_ENDPOINT and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY and R2_BUCKET):
         filename = key.split("/", 1)[1]
         return f"{CDN_BASE}/downloads/{filename}"
@@ -88,21 +93,19 @@ def presign_installer(platform: str, expires: int = 3600) -> str:
     s3 = _s3_client()
 
     params = {"Bucket": R2_BUCKET, "Key": key}
-    # R2 inaweza kurudisha 400 kwenye ranged GET ikiwa header hii ipo;
-    # kwa staging/smoke weka DISABLE_RESP_DISP=1
+    # Baadhi ya setups za R2 hurudisha 400 kwa ranged GET endapo header hii ipo;
+    # kwa staging/smoke weka DISABLE_RESP_DISP=1 ili kuiondoa.
     if not DISABLE_RESP_DISP:
         params["ResponseContentDisposition"] = "attachment"
 
+    # MUHIMU: usiongeze query params BAADA ya kusaini (SigV4 itavunjika)
     url = s3.generate_presigned_url(
         "get_object",
         Params=params,
         ExpiresIn=expires,
         HttpMethod="GET",
     )
-
-    # Stability hint for Cloudflare R2
-    sep = "&" if "?" in url else "?"
-    return f"{url}{sep}x-id=GetObject"
+    return url
 
 
 # ====== Email ======
