@@ -9,6 +9,7 @@ import smtplib
 from email.message import EmailMessage
 
 import boto3
+from botocore.config import Config
 from werkzeug.security import check_password_hash, generate_password_hash
 
 # ====== Secrets / Config ======
@@ -54,13 +55,15 @@ def _endpoint_url(val: str | None) -> str | None:
     return f"https://{v}"
 
 
+# --- badilisha _s3_client() ---
 def _s3_client():
     return boto3.client(
         "s3",
-        endpoint_url=_endpoint_url(R2_ENDPOINT),
+        endpoint_url=_endpoint_url(R2_ENDPOINT),  # e.g. https://<account>.r2.cloudflarestorage.com
         aws_access_key_id=R2_ACCESS_KEY_ID,
         aws_secret_access_key=R2_SECRET_ACCESS_KEY,
-        region_name=R2_REGION,
+        region_name=R2_REGION,  # "auto" kwa R2
+        config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
     )
 
 
