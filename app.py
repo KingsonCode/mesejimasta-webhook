@@ -1,3 +1,4 @@
+# mesejimasta_site/webhook/app.py
 from __future__ import annotations
 
 import logging
@@ -16,6 +17,12 @@ from utils import (
     sign_license,
     verify_password_hash,
 )
+
+# WhatsApp config (VERIFY_TOKEN tu – zingine zitatumiwa kwenye routes nyingine)
+try:
+    from .config_whatsapp import VERIFY_TOKEN  # package-style run
+except ImportError:  # pragma: no cover
+    from config_whatsapp import VERIFY_TOKEN  # script-style run
 
 # ---- Rate limit import: absolute → relative fallback ----
 try:
@@ -193,6 +200,17 @@ def trial_initiate():
             pass
 
     return jsonify(resp)
+
+
+# ===== Webhook verify (WhatsApp) =====
+@app.get("/webhooks/whatsapp")
+def wa_verify():
+    mode = request.args.get("hub.mode")
+    token = request.args.get("hub.verify_token")
+    challenge = request.args.get("hub.challenge")
+    if mode == "subscribe" and token == VERIFY_TOKEN and challenge:
+        return challenge, 200
+    return "forbidden", 403
 
 
 @app.post("/api/public/auth/login")
