@@ -8,21 +8,20 @@ from datetime import datetime, timedelta
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+
+# Local imports
 from models import Trial, User
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
-from utils import (
-    presign_installer,
-    send_onboarding_email,
-    sign_license,
-    verify_password_hash,
-)
+from utils import presign_installer, send_onboarding_email, sign_license, verify_password_hash
 
-# WhatsApp config (VERIFY_TOKEN tu – zingine zitatumiwa kwenye routes nyingine)
+# WhatsApp config (VERIFY_TOKEN only; other WA settings live elsewhere)
 try:
-    from .config_whatsapp import VERIFY_TOKEN  # package-style run
+    # package-style run
+    from .config_whatsapp import VERIFY_TOKEN  # type: ignore
 except ImportError:  # pragma: no cover
-    from config_whatsapp import VERIFY_TOKEN  # script-style run
+    # script-style run
+    from config_whatsapp import VERIFY_TOKEN  # type: ignore
 
 # ---- Rate limit import: absolute → relative fallback ----
 try:
@@ -152,7 +151,6 @@ def trial_initiate():
 
         # de-activate expired trial if any
         trial = s.execute(select(Trial).where(Trial.user_id == user.id, Trial.status == "active")).scalar_one_or_none()
-
         if trial is not None and trial.expires_at is not None and trial.expires_at < datetime.utcnow():
             trial.status = "expired"
             s.flush()
@@ -202,7 +200,15 @@ def trial_initiate():
     return jsonify(resp)
 
 
-# ===== Webhook verify (WhatsApp) =====
+# ===== Webhooks (WhatsApp) =====
+@app.post("/webhooks/whatsapp")
+def wa_events():
+    body = request.get_json(force=True)
+    app.logger.info("WA webhook: %s", body)
+    # TODO: parse body['entry'][...]['changes'][...]['value'] and handle messages/statuses
+    return jsonify({"ok": True})
+
+
 @app.get("/webhooks/whatsapp")
 def wa_verify():
     mode = request.args.get("hub.mode")
@@ -213,6 +219,7 @@ def wa_verify():
     return "forbidden", 403
 
 
+# ===== Auth (placeholder) =====
 @app.post("/api/public/auth/login")
 def public_login():
     data = request.get_json(force=True)
