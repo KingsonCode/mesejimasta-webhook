@@ -24,7 +24,12 @@ def upgrade():
     op.create_table(
         "trials",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column("user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column(
+            "user_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("users.id"),
+            nullable=False,
+        ),
         sa.Column("quota", sa.Integer(), nullable=False, server_default="100"),
         sa.Column("consumed", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("status", sa.String(), nullable=False, server_default="active"),

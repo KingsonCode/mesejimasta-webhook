@@ -13,7 +13,12 @@ from flask_cors import CORS
 from models import Trial, User
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
-from utils import presign_installer, send_onboarding_email, sign_license, verify_password_hash
+from utils import (
+    presign_installer,
+    send_onboarding_email,
+    sign_license,
+    verify_password_hash,
+)
 
 # WhatsApp config (VERIFY_TOKEN only; other WA settings live elsewhere)
 try:
@@ -136,7 +141,10 @@ def trial_initiate():
     }
     platform = PLATFORM_ALIASES.get(platform_raw, platform_raw)
     if platform not in ALLOWED_PLATFORMS:
-        return jsonify({"error": "invalid_platform", "allowed": sorted(ALLOWED_PLATFORMS)}), 400
+        return (
+            jsonify({"error": "invalid_platform", "allowed": sorted(ALLOWED_PLATFORMS)}),
+            400,
+        )
 
     with Session() as s:
         user = s.execute(select(User).where(User.email == email)).scalar_one_or_none()
