@@ -52,6 +52,15 @@ ALLOWED = os.getenv(
 app = Flask(__name__)
 CORS(app, origins=[o.strip() for o in ALLOWED.split(",")], supports_credentials=True)
 
+# ---- Internal send blueprint (supports both package and script runs) ----
+# Hii ndiyo route ya muda: POST /internal/send (text/template via provider)
+try:
+    # package-style import (python -m …)
+    from .routes_send import bp as send_bp  # type: ignore
+except ImportError:  # script-style run (python app.py)
+    from routes_send import bp as send_bp  # type: ignore
+app.register_blueprint(send_bp)
+
 # SQLAlchemy engine/session
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
@@ -194,7 +203,7 @@ def trial_initiate():
         resp = {
             "license_token": trial.license_token,
             "download_url": download_url,
-            "expires_at": trial.expires_at.isoformat() if trial.expires_at else None,
+            "expires_at": trial.expires_at.isoformat() if trial.expires_at else None,  # type: ignore[attr-defined]
             "messages_quota": trial.quota,
         }
 
