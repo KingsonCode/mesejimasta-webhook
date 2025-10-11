@@ -1,0 +1,4 @@
+to,text,template_name,template_lang,name
++255652505000,Habari {name},hello_world,en_US,Nickson
++255700000001,Promo ya leo {name}!,promo_notice,en_US,Asha
++255700000002,,hello_world,en_US,John
