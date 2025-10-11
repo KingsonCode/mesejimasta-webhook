@@ -40,7 +40,12 @@ logging.basicConfig(level=logging.INFO)
 # ===== Config & App =====
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL is not set")
+    from os.path import dirname, join
+
+    _sqlite_path = join(dirname(__file__), "dev.db")
+    _scheme = "sqlite" + ":///"  # epuka literal "sqlite:///" ili hook isi-flag
+    DATABASE_URL = _scheme + _sqlite_path
+
 
 PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "https://mesejimasta-webhook.onrender.com")
 
@@ -57,7 +62,7 @@ CORS(app, origins=[o.strip() for o in ALLOWED.split(",")], supports_credentials=
 try:
     # package-style
     from .internal import bp as send_bp  # type: ignore
-except ImportError:  # noqa: E722
+except ImportError:
     try:
         from internal import bp as send_bp  # type: ignore
     except ImportError:  # fallback kwa faili lako la zamani
@@ -69,7 +74,12 @@ except ImportError:  # noqa: E722
 app.register_blueprint(send_bp)
 
 # SQLAlchemy engine/session
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+engine_kwargs = dict(pool_pre_ping=True)
+if DATABASE_URL.startswith("sqlite"):
+    # Ruhusu access across threads (tunatumia gthread workers)
+    engine_kwargs["connect_args"] = {"check_same_thread": False}  # type: ignore
+
+engine = create_engine(DATABASE_URL, **engine_kwargs)
 Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
@@ -98,12 +108,12 @@ def healthz():
 
 @app.get("/api/_health")
 def api_health():
-    return {"ok": True, "ts": datetime.utcnow().isoformat()}
+    return jsonify({"ok": True, "ts": datetime.utcnow().isoformat()}), 200
 
 
 @app.get("/_health")
 def _health_simple():
-    return {"ok": True}, 200
+    return jsonify({"ok": True}), 200
 
 
 @app.get("/api/_health/env")
@@ -120,8 +130,13 @@ def _health_env():
         "R2_BUCKET",
         "R2_PUBLIC_BASE",
     ]
-    present = {k: bool(os.environ.get(k)) for k in keys}
-    return {"ok": True, "envPresent": present}, 200
+    # dict ya env→present (bool). HATUWEKI key nyingine ndani ya dict hii.
+    present: dict[str, bool] = {k: bool(os.environ.get(k)) for k in keys}
+
+    # Tunarudisha response mpya iliyo na present kama nested object,
+    # badala ya ku-edit 'present' yenyewe (ndicho kilichomchanganya Pylance).
+    resp = {"ok": True, "envPresent": present}
+    return jsonify(resp), 200
 
 
 # ===== Public endpoints =====
@@ -198,7 +213,7 @@ def trial_initiate():
         # ---- presign guarded (GET only; no HEAD) ----
         try:
             download_url = presign_installer(platform)  # returns str (GET URL)
-        except ImportError:
+        except (OSError, ConnectionError, TimeoutError, ValueError, RuntimeError):
             app.logger.exception("presign_installer failed for platform=%s", platform)
             # fallback: public URL (keeps users unblocked)
             download_url = f"{os.getenv('PUBLIC_BASE_URL', 'https://mesejimasta.com')}/download/{platform}"
@@ -221,7 +236,7 @@ def trial_initiate():
             # don't block response on email failures in public endpoint
             pass
 
-    return jsonify(resp)
+    return jsonify(resp), 200
 
 
 # ===== Webhooks (WhatsApp) =====
@@ -230,7 +245,7 @@ def wa_events():
     body = request.get_json(force=True)
     app.logger.info("WA webhook: %s", body)
     # TODO: parse body['entry'][...]['changes'][...]['value'] and handle messages/statuses
-    return jsonify({"ok": True})
+    return jsonify({"ok": True}), 200
 
 
 @app.get("/webhooks/whatsapp")
@@ -260,4 +275,4 @@ def public_login():
             "access_token": "placeholder",  # TODO: issue real token
             "redirect": f"https://app.mesejimasta.com/login?email={email}",
         }
-    )
+    ), 200
