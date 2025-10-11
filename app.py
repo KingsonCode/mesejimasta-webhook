@@ -8,9 +8,9 @@ from datetime import datetime, timedelta
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+from models import Trial, User
 
 # Local imports
-from models import Trial, User
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from utils import (
@@ -52,13 +52,20 @@ ALLOWED = os.getenv(
 app = Flask(__name__)
 CORS(app, origins=[o.strip() for o in ALLOWED.split(",")], supports_credentials=True)
 
-# ---- Internal send blueprint (supports both package and script runs) ----
-# Hii ndiyo route ya muda: POST /internal/send (text/template via provider)
+# ---- Internal send blueprint (text/template/image) ----
+# Kipaumbele: internal.py (mpya yetu) → fallback: routes_send.py (iliyokuwepo)
 try:
-    # package-style import (python -m …)
-    from .routes_send import bp as send_bp  # type: ignore
-except ImportError:  # script-style run (python app.py)
-    from routes_send import bp as send_bp  # type: ignore
+    # package-style
+    from .internal import bp as send_bp  # type: ignore
+except ImportError:  # noqa: E722
+    try:
+        from internal import bp as send_bp  # type: ignore
+    except ImportError:  # fallback kwa faili lako la zamani
+        try:
+            from .routes_send import bp as send_bp  # type: ignore
+        except ImportError:
+            from routes_send import bp as send_bp  # type: ignore
+
 app.register_blueprint(send_bp)
 
 # SQLAlchemy engine/session
@@ -191,7 +198,7 @@ def trial_initiate():
         # ---- presign guarded (GET only; no HEAD) ----
         try:
             download_url = presign_installer(platform)  # returns str (GET URL)
-        except Exception:
+        except ImportError:
             app.logger.exception("presign_installer failed for platform=%s", platform)
             # fallback: public URL (keeps users unblocked)
             download_url = f"{os.getenv('PUBLIC_BASE_URL', 'https://mesejimasta.com')}/download/{platform}"
