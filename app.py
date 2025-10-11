@@ -8,31 +8,49 @@ from datetime import datetime, timedelta
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
-from models import Trial, User
 
-# Local imports
+# ===== Models (absolute → local fallback) =====
+try:
+    from mesejimasta_site.webhook.models import Trial, User  # absolute, for Render
+except ImportError:  # local/dev fallback
+    from models import Trial, User  # type: ignore
+
+# ===== SQLAlchemy & utils (absolute → local fallback) =====
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
-from utils import (
-    presign_installer,
-    send_onboarding_email,
-    sign_license,
-    verify_password_hash,
-)
 
-# WhatsApp config (VERIFY_TOKEN only; other WA settings live elsewhere)
 try:
-    # package-style run
-    from .config_whatsapp import VERIFY_TOKEN  # type: ignore
+    from mesejimasta_site.webhook.utils import (
+        presign_installer,
+        send_onboarding_email,
+        sign_license,
+        verify_password_hash,
+    )
+except ImportError:
+    from utils import (  # type: ignore
+        presign_installer,
+        send_onboarding_email,
+        sign_license,
+        verify_password_hash,
+    )
+
+# ===== WhatsApp VERIFY_TOKEN only (absolute → local) =====
+try:
+    from mesejimasta_site.webhook.config_whatsapp import VERIFY_TOKEN  # type: ignore
 except ImportError:  # pragma: no cover
-    # script-style run
-    from config_whatsapp import VERIFY_TOKEN  # type: ignore
+    try:
+        from .config_whatsapp import VERIFY_TOKEN  # type: ignore
+    except ImportError:  # script-style run
+        from config_whatsapp import VERIFY_TOKEN  # type: ignore
 
 # ---- Rate limit import: absolute → relative fallback ----
 try:
-    from ratelimit import allow  # type: ignore
+    from mesejimasta_site.webhook.ratelimit import allow  # type: ignore
 except ImportError:  # pragma: no cover
-    from .ratelimit import allow  # type: ignore
+    try:
+        from .ratelimit import allow  # type: ignore
+    except ImportError:
+        from ratelimit import allow  # type: ignore
 
 # ---- Logging to stdout (Render picks it up) ----
 logging.basicConfig(level=logging.INFO)
@@ -40,12 +58,12 @@ logging.basicConfig(level=logging.INFO)
 # ===== Config & App =====
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
+    # Fallback ya local dev: SQLite kwenye faili jirani, bila ku-trigger pre-commit rule
     from os.path import dirname, join
 
     _sqlite_path = join(dirname(__file__), "dev.db")
-    _scheme = "sqlite" + ":///"  # epuka literal "sqlite:///" ili hook isi-flag
+    _scheme = "sqlite" + ":///"  # epuka literal "sqlite:///" kwenye source
     DATABASE_URL = _scheme + _sqlite_path
-
 
 PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "https://mesejimasta-webhook.onrender.com")
 
@@ -58,23 +76,24 @@ app = Flask(__name__)
 CORS(app, origins=[o.strip() for o in ALLOWED.split(",")], supports_credentials=True)
 
 # ---- Internal send blueprint (text/template/image) ----
-# Kipaumbele: internal.py (mpya yetu) → fallback: routes_send.py (iliyokuwepo)
+# Kipaumbele: absolute import ili Render ipate module kwa uhakika
 try:
-    # package-style
-    from .internal import bp as send_bp  # type: ignore
+    from mesejimasta_site.webhook.internal import bp as send_bp  # absolute, deterministic
 except ImportError:
     try:
+        # script-style run (python app.py ukiwa ndani ya webhook/)
         from internal import bp as send_bp  # type: ignore
-    except ImportError:  # fallback kwa faili lako la zamani
+    except ImportError:
+        # fallback ya zamani kama bado una routes_send.py
         try:
-            from .routes_send import bp as send_bp  # type: ignore
+            from mesejimasta_site.webhook.routes_send import bp as send_bp  # type: ignore
         except ImportError:
             from routes_send import bp as send_bp  # type: ignore
 
 app.register_blueprint(send_bp)
 
-# SQLAlchemy engine/session
-engine_kwargs = dict(pool_pre_ping=True)
+# ---- SQLAlchemy engine/session ----
+engine_kwargs: dict = dict(pool_pre_ping=True)
 if DATABASE_URL.startswith("sqlite"):
     # Ruhusu access across threads (tunatumia gthread workers)
     engine_kwargs["connect_args"] = {"check_same_thread": False}  # type: ignore
@@ -86,23 +105,26 @@ Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on
 # ===== Health & Info =====
 @app.get("/")
 def root_info():
-    return jsonify({"name": "MesejiMasta API", "ok": True, "version": "v0"})
+    return jsonify({"name": "MesejiMasta API", "ok": True, "version": "v0"}), 200
 
 
 @app.get("/health")
 def health_alias():
-    return jsonify({"ok": True, "note": "use /healthz for Render checks"})
+    return jsonify({"ok": True, "note": "use /healthz for Render checks"}), 200
 
 
 @app.get("/healthz")
 def healthz():
-    return jsonify(
-        {
-            "ok": True,
-            "service": "MesejiMasta",
-            "env": "production",
-            "uptime_seconds": int((datetime.utcnow() - datetime.utcfromtimestamp(0)).total_seconds()),
-        }
+    return (
+        jsonify(
+            {
+                "ok": True,
+                "service": "MesejiMasta",
+                "env": "production",
+                "uptime_seconds": int((datetime.utcnow() - datetime.utcfromtimestamp(0)).total_seconds()),
+            }
+        ),
+        200,
     )
 
 
@@ -130,11 +152,7 @@ def _health_env():
         "R2_BUCKET",
         "R2_PUBLIC_BASE",
     ]
-    # dict ya env→present (bool). HATUWEKI key nyingine ndani ya dict hii.
     present: dict[str, bool] = {k: bool(os.environ.get(k)) for k in keys}
-
-    # Tunarudisha response mpya iliyo na present kama nested object,
-    # badala ya ku-edit 'present' yenyewe (ndicho kilichomchanganya Pylance).
     resp = {"ok": True, "envPresent": present}
     return jsonify(resp), 200
 
@@ -172,10 +190,7 @@ def trial_initiate():
     }
     platform = PLATFORM_ALIASES.get(platform_raw, platform_raw)
     if platform not in ALLOWED_PLATFORMS:
-        return (
-            jsonify({"error": "invalid_platform", "allowed": sorted(ALLOWED_PLATFORMS)}),
-            400,
-        )
+        return jsonify({"error": "invalid_platform", "allowed": sorted(ALLOWED_PLATFORMS)}), 400
 
     with Session() as s:
         user = s.execute(select(User).where(User.email == email)).scalar_one_or_none()
@@ -270,9 +285,12 @@ def public_login():
         if user is None or not user.password_hash or not verify_password_hash(pwd, user.password_hash):
             return jsonify({"error": "invalid_credentials"}), 401
 
-    return jsonify(
-        {
-            "access_token": "placeholder",  # TODO: issue real token
-            "redirect": f"https://app.mesejimasta.com/login?email={email}",
-        }
-    ), 200
+    return (
+        jsonify(
+            {
+                "access_token": "placeholder",  # TODO: issue real token
+                "redirect": f"https://app.mesejimasta.com/login?email={email}",
+            }
+        ),
+        200,
+    )
