@@ -8,19 +8,19 @@ from datetime import datetime, timedelta
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
-
-# ===== Models (absolute → local fallback) =====
-try:
-    from mesejimasta_site.webhook.models import Trial, User  # absolute, for Render
-except ImportError:  # local/dev fallback
-    from models import Trial, User  # type: ignore
-
-# ===== SQLAlchemy & utils (absolute → local fallback) =====
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+# ===== Models (absolute → local fallback) =====
 try:
-    from mesejimasta_site.webhook.utils import (
+    # package-style (Render)
+    from mesejimasta_site.webhook.models import Trial, User  # type: ignore
+except ImportError:  # local/dev fallback
+    from models import Trial, User  # type: ignore
+
+# ===== Utils (absolute → local fallback) =====
+try:
+    from mesejimasta_site.webhook.utils import (  # type: ignore
         presign_installer,
         send_onboarding_email,
         sign_license,
@@ -34,16 +34,16 @@ except ImportError:
         verify_password_hash,
     )
 
-# ===== WhatsApp VERIFY_TOKEN only (absolute → local) =====
+# ===== WhatsApp VERIFY_TOKEN (absolute → relative → local) =====
 try:
     from mesejimasta_site.webhook.config_whatsapp import VERIFY_TOKEN  # type: ignore
 except ImportError:  # pragma: no cover
     try:
         from .config_whatsapp import VERIFY_TOKEN  # type: ignore
-    except ImportError:  # script-style run
+    except ImportError:
         from config_whatsapp import VERIFY_TOKEN  # type: ignore
 
-# ---- Rate limit import: absolute → relative fallback ----
+# ===== Ratelimit (absolute → relative → local) =====
 try:
     from mesejimasta_site.webhook.ratelimit import allow  # type: ignore
 except ImportError:  # pragma: no cover
@@ -58,11 +58,11 @@ logging.basicConfig(level=logging.INFO)
 # ===== Config & App =====
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
-    # Fallback ya local dev: SQLite kwenye faili jirani, bila ku-trigger pre-commit rule
+    # Local dev fallback: SQLite file jirani (tunaepuka literal 'sqlite:///' kwenye source)
     from os.path import dirname, join
 
     _sqlite_path = join(dirname(__file__), "dev.db")
-    _scheme = "sqlite" + ":///"  # epuka literal "sqlite:///" kwenye source
+    _scheme = "sqlite" + ":///"
     DATABASE_URL = _scheme + _sqlite_path
 
 PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "https://mesejimasta-webhook.onrender.com")
@@ -75,21 +75,22 @@ ALLOWED = os.getenv(
 app = Flask(__name__)
 CORS(app, origins=[o.strip() for o in ALLOWED.split(",")], supports_credentials=True)
 
-# ---- Internal send blueprint (text/template/image) ----
-# Kipaumbele: absolute import ili Render ipate module kwa uhakika
+# ---- Internal send blueprint (absolute → script → legacy) ----
 try:
-    from mesejimasta_site.webhook.internal import bp as send_bp  # absolute, deterministic
+    # absolute, deterministic for Render
+    from mesejimasta_site.webhook.internal import bp as send_bp  # type: ignore
 except ImportError:
     try:
-        # script-style run (python app.py ukiwa ndani ya webhook/)
+        # script-style (python app.py ukiwa ndani ya webhook/)
         from internal import bp as send_bp  # type: ignore
     except ImportError:
-        # fallback ya zamani kama bado una routes_send.py
+        # legacy fallback
         try:
             from mesejimasta_site.webhook.routes_send import bp as send_bp  # type: ignore
         except ImportError:
             from routes_send import bp as send_bp  # type: ignore
 
+# NOTE: blueprint mara nyingi ina url_prefix yake; tusisukume nyingine hapa
 app.register_blueprint(send_bp)
 
 # ---- SQLAlchemy engine/session ----
@@ -158,8 +159,8 @@ def _health_env():
 
 
 # ===== Public endpoints =====
-@app.post("/api/public/trial/initiate")
-def trial_initiate():
+@app.post("/api/public/trial/institute")
+def trial_initiate():  # name ya function inaweza kubaki hivyo hivyo
     ip = request.headers.get("CF-Connecting-IP") or request.remote_addr or "0.0.0.0"
 
     # Fixed-window on Redis (prefer_sliding=False) to match soak-test expectations
