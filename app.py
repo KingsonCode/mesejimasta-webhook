@@ -1,6 +1,13 @@
 # mesejimasta_site/webhook/app.py
 from __future__ import annotations
 
+import sys as _sys
+
+from . import models as _models
+
+_sys.modules.setdefault("models", _models)
+
+
 import logging
 import os
 import smtplib
@@ -24,14 +31,6 @@ from .utils import (
     verify_password_hash,
 )
 
-# ===== Models (absolute → local fallback) =====
-try:
-    # package-style (Render)
-    from mesejimasta_site.webhook.models import Trial, User  # type: ignore
-except ImportError:  # local/dev fallback
-    from .models import Trial, User  # type: ignore
-
-# ===== Utils (absolute → local fallback) =====
 try:
     from mesejimasta_site.webhook.utils import (  # type: ignore
         presign_installer,
