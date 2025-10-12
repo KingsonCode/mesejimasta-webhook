@@ -11,6 +11,19 @@ from flask_cors import CORS
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+from .config_whatsapp import VERIFY_TOKEN
+from .internal import bp as send_bp
+
+# ==== Relative imports (package-safe on Render) ====
+from .models import Trial, User
+from .ratelimit import allow
+from .utils import (
+    presign_installer,
+    send_onboarding_email,
+    sign_license,
+    verify_password_hash,
+)
+
 # ===== Models (absolute → local fallback) =====
 try:
     # package-style (Render)
