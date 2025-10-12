@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys as _sys
 
 from . import models as _models
+from .routes_admin import bp as admin_bp
 
 _sys.modules.setdefault("models", _models)
 
@@ -104,6 +105,7 @@ except ImportError:
 
 # NOTE: blueprint mara nyingi ina url_prefix yake; tusisukume nyingine hapa
 app.register_blueprint(send_bp)
+app.register_blueprint(admin_bp)
 
 # ---- SQLAlchemy engine/session ----
 engine_kwargs: dict = dict(pool_pre_ping=True)
