@@ -1,47 +1,44 @@
 from __future__ import annotations
 
 import os
-import sys
 from logging.config import fileConfig
-from pathlib import Path
 from typing import Any, cast
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
-
-# Ensure "webhook/" is importable regardless of CWD
-BASE_DIR = Path(__file__).resolve().parents[1]
-if str(BASE_DIR) not in sys.path:
-    sys.path.insert(0, str(BASE_DIR))
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Read DATABASE_URL and normalize to psycopg driver + enforce SSL
 db_url = os.getenv("DATABASE_URL")
 if not db_url:
     raise RuntimeError("DATABASE_URL environment variable is not set")
 
-if db_url.startswith("postgres://"):
-    db_url = "postgresql+psycopg://" + db_url[len("postgres://") :]
-elif db_url.startswith("postgresql://") and "+psycopg" not in db_url:
-    db_url = "postgresql+psycopg://" + db_url[len("postgresql://") :]
+u = urlsplit(db_url)  # scheme, netloc, path, query, fragment
+scheme = u.scheme
+netloc = u.netloc
+path = u.path
+query = dict(parse_qsl(u.query, keep_blank_values=True))
 
-if "sslmode=" not in db_url:
-    db_url += ("&" if "?" in db_url else "?") + "sslmode=require"
+if scheme in ("postgres", "postgresql"):
+    scheme = "postgresql" + "+psycopg"
 
-config.set_main_option("sqlalchemy.url", db_url)
+# enforce sslmode=require
+query.setdefault("sslmode", "require")
 
-# Import models after path+url so metadata is available
-from models import Base  # noqa: E402
+db_url_norm = urlunsplit((scheme, netloc, path, urlencode(query, doseq=True), u.fragment))
+config.set_main_option("sqlalchemy.url", db_url_norm)
+
+from mesejimasta_site.webhook.models import Base  # noqa: E402
 
 target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=db_url,
+        url=db_url_norm,
         target_metadata=target_metadata,
         literal_binds=True,
         compare_type=True,

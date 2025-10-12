@@ -1,10 +1,11 @@
 # webhook/seed_user.py
 import os
 
-from models import User
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
-from utils import make_password_hash
+
+from .models import User
+from .utils import make_password_hash
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:

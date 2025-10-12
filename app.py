@@ -29,7 +29,7 @@ try:
     # package-style (Render)
     from mesejimasta_site.webhook.models import Trial, User  # type: ignore
 except ImportError:  # local/dev fallback
-    from models import Trial, User  # type: ignore
+    from .models import Trial, User  # type: ignore
 
 # ===== Utils (absolute → local fallback) =====
 try:
@@ -40,7 +40,7 @@ try:
         verify_password_hash,
     )
 except ImportError:
-    from utils import (  # type: ignore
+    from .utils import (  # type: ignore
         presign_installer,
         send_onboarding_email,
         sign_license,
@@ -63,7 +63,7 @@ except ImportError:  # pragma: no cover
     try:
         from .ratelimit import allow  # type: ignore
     except ImportError:
-        from ratelimit import allow  # type: ignore
+        from .ratelimit import allow  # type: ignore
 
 # ---- Logging to stdout (Render picks it up) ----
 logging.basicConfig(level=logging.INFO)
@@ -71,7 +71,7 @@ logging.basicConfig(level=logging.INFO)
 # ===== Config & App =====
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
-    # Local dev fallback: SQLite file jirani (tunaepuka literal 'sqlite:///' kwenye source)
+    # Local dev fallback: SQLite file jirani (tunaepuka literal 'sqlite (DSN)' kwenye source)
     from os.path import dirname, join
 
     _sqlite_path = join(dirname(__file__), "dev.db")
@@ -95,7 +95,7 @@ try:
 except ImportError:
     try:
         # script-style (python app.py ukiwa ndani ya webhook/)
-        from internal import bp as send_bp  # type: ignore
+        from .internal import bp as send_bp  # type: ignore
     except ImportError:
         # legacy fallback
         try:

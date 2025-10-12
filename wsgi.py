@@ -1,3 +1,7 @@
-from app import app
+# mesejimasta_site/webhook/wsgi.py
+from .app import app as application  # noqa: F401
 
-__all__ = ["app"]
+# Back-compat (kama kuna sehemu inategemea 'app')
+app = application
+
+__all__ = ["application", "app"]
