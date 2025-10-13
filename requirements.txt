@@ -1,25 +1,23 @@
-# Tumia pins za juu kutoka kwa root
--c ../../constraints.txt
+-c constraints.txt
 
 # Deps kuu za webhook
-Flask==3.1.2
-Flask-Cors>=4,<5
-SQLAlchemy>=2.0,<3
-alembic>=1.13,<2
+Flask
+Flask-Cors
+SQLAlchemy
+alembic
 
-# DB driver (binary wheel inatosha Render)
-psycopg[binary]>=3.1,<4
+# DB driver
+psycopg[binary]
 
 # WSGI server
-gunicorn>=23,<24
+gunicorn
 
 # HTTP & AWS SDK
-requests>=2.32,<3
-boto3>=1.34,<2
+requests
+boto3
 
-# Vipengele vifuatavyo huzingatiwa na Flask tayari,
-# hivyo si lazima kuyaorodhesha. Ukivihitaji vibaki, hakuna tatizo.
-itsdangerous>=2.1
-Jinja2>=3.1
-Werkzeug>=3.0
-python-dotenv>=1.0
+# Vipengele hivi huja na Flask lakini ni sawa kubaki
+itsdangerous
+Jinja2
+Werkzeug
+python-dotenv
