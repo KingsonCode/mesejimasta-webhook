@@ -1,23 +1,19 @@
 -c constraints.txt
 
-# Deps kuu za webhook
-Flask
-Flask-Cors
-SQLAlchemy
-alembic
+# --- ASGI (FastAPI) ---
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
 
-# DB driver
-psycopg[binary]
+# --- DB / ORM ---
+SQLAlchemy==2.0.36
+alembic==1.13.3             # match constraints
 
-# WSGI server
-gunicorn
+# --- Utils ---
+pydantic==2.9.2
+PyNaCl==1.5.0
+requests==2.32.5            # ⬅️ match constraints
+boto3==1.35.54
+python-dotenv==1.0.1
 
-# HTTP & AWS SDK
-requests
-boto3
-
-# Vipengele hivi huja na Flask lakini ni sawa kubaki
-itsdangerous
-Jinja2
-Werkzeug
-python-dotenv
+# Optional: only if utatumia PUBLIC_KEY_PEM_PATH
+cryptography==43.0.1
