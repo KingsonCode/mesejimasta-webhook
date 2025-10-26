@@ -1,0 +1,133 @@
+version: "3.9"
+
+services:
+  # =======================
+  # DATABASE (shared)
+  # =======================
+  db:
+    image: postgres:16-alpine
+    container_name: mesejimasta_db
+    environment:
+      POSTGRES_DB: mesejimasta
+      POSTGRES_USER: meseji
+      POSTGRES_PASSWORD: meseji
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meseji -d mesejimasta"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # =======================
+  # PROD
+  # =======================
+  webhook:
+    build: .
+    image: mesejimasta/webhook:local
+    ports:
+      - "${HOST_PORT:-8001}:8001"
+    environment:
+      # --- Runtime (prod) ---
+      RELOAD: "0"
+      WORKERS: "${WORKERS:-2}"
+      MM_DEBUG: "${MM_DEBUG:-0}"
+      MM_BOOTSTRAP_DB: "${MM_BOOTSTRAP_DB:-0}"
+
+      # --- DB ---
+      DATABASE_URL: "${DATABASE_URL:-postgresql+psycopg://meseji:meseji@db:5432/mesejimasta}"
+
+      # --- License / misc (override via env_file or secrets) ---
+      PYTHONUNBUFFERED: "1"
+      TZ: "${TZ:-Africa/Dar_es_Salaam}"
+      MM_LICENSE_BYPASS: "${MM_LICENSE_BYPASS:-0}"
+      MM_TRIAL_BYPASS: "${MM_TRIAL_BYPASS:-0}"
+      LICENSE_PUBLIC_KEY_B64: "${LICENSE_PUBLIC_KEY_B64:-+p1l5SdLdn0wCSI+HVuUmZCgXtsF+ALnXKAI06/SbZc=}"
+
+    # (optional) put prod secrets here
+    # env_file:
+    #   - .env.prod
+
+    depends_on:
+      - db
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          python - <<'PY'
+          import urllib.request, sys
+          for url in ('http://127.0.0.1:8001/health', 'http://127.0.0.1:8001/debug/env'):
+              try:
+                  urllib.request.urlopen(url, timeout=2)
+                  print("ok"); sys.exit(0)
+              except Exception:
+                  pass
+          sys.exit(1)
+          PY
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+    restart: unless-stopped
+    profiles: ["prod"]
+
+  # =======================
+  # DEV (autoreload + volume)
+  # =======================
+  webhook-dev:
+    build: .
+    image: mesejimasta/webhook:local
+    ports:
+      - "${DEV_HOST_PORT:-9001}:8001"
+    environment:
+      # --- Runtime (dev) ---
+      RELOAD: "1"
+      WORKERS: "1"                     # muhimu kwa reload
+      UVICORN_RELOAD_DIRS: "/app/app"  # angalia source dir
+      MM_DEBUG: "${MM_DEBUG:-1}"       # wezesha /debug/* dev
+      MM_SKIP_DB_PING: "1"             # epuka ping fail wakati DB inawashwa
+
+      # --- DB ---
+      DATABASE_URL: "${DATABASE_URL:-postgresql+psycopg://meseji:meseji@db:5432/mesejimasta}"
+
+      # --- License / misc ---
+      PYTHONUNBUFFERED: "1"
+      TZ: "${TZ:-Africa/Dar_es_Salaam}"
+      MM_LICENSE_BYPASS: "${MM_LICENSE_BYPASS:-1}"
+      MM_TRIAL_BYPASS: "${MM_TRIAL_BYPASS:-1}"
+      LICENSE_PUBLIC_KEY_B64: "${LICENSE_PUBLIC_KEY_B64:-+p1l5SdLdn0wCSI+HVuUmZCgXtsF+ALnXKAI06/SbZc=}"
+    env_file:
+      - .env.dev
+
+    volumes:
+      - ./:/app
+
+    depends_on:
+      - db
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          python - <<'PY'
+          import urllib.request, sys
+          for url in ('http://127.0.0.1:8001/health', 'http://127.0.0.1:8001/debug/env'):
+              try:
+                  urllib.request.urlopen(url, timeout=2)
+                  print("ok"); sys.exit(0)
+              except Exception:
+                  pass
+          sys.exit(1)
+          PY
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+    restart: unless-stopped
+    profiles: ["dev"]
+
+volumes:
+  pgdata:

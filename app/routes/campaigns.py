@@ -9,15 +9,18 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
+from sqlalchemy import text
 
 from app.core.config import (
     normalize_plan,
     plan_branding_required,
-    plan_quota,
+    plan_quota,  # inatumika kwenye helper ya tests
 )
+from app.db.session import SessionLocal
 from app.services.license import LicenseError, verify_ms_license
 from app.services.sender import enqueue_messages
-from app.services.trial_guard import ensure_trial_remaining_or_403
+
+__all__ = ["send_campaign", "_enforce_before_send"]  # saidia Pylance kuona symbol ya test
 
 router = APIRouter()
 
@@ -47,33 +50,22 @@ BRANDING_PRO = "— Imesambazwa kwa msaada wa MesejiMasta™"
 
 
 def _force_footer(plan: str) -> bool:
-    """
-    Force footer for plans that require branding (e.g., Trial).
-    Uses config-driven rule rather than hard-coding "Trial".
-    """
     try:
         return plan_branding_required(plan)
     except ValueError:
-        # Unknown plan will be rejected earlier; treat as False here to avoid double errors.
         return False
 
 
-def _inject_footer(text: str, footer: str | None) -> str:
-    return f"{text}\n\n{footer}" if footer else text
+def _inject_footer(text_: str, footer: str | None) -> str:
+    return f"{text_}\n\n{footer}" if footer else text_
 
 
 def _add_utm_if_trial(url: str, plan: str) -> str:
-    """
-    Add UTM only for Trial messages to help attribution.
-    """
     try:
         canon_plan = normalize_plan(plan)
     except ValueError:
         canon_plan = plan
-
-    if canon_plan != "Trial":
-        return url
-    if not url:
+    if canon_plan != "Trial" or not url:
         return url
     if "utm_source=" in url:
         return url
@@ -96,19 +88,10 @@ def _get_pubkey_b64() -> str:
 
 
 def _require_valid_license(token: str, req_plan: str) -> dict[str, Any]:
-    """
-    - Verifies Ed25519 signature using public key from env
-    - Returns claims if valid
-    - Enforces 'exp' and 'plan'
-    """
     pk = _get_pubkey_b64()
     if not pk:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Server license key missing",
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Server license key missing")
 
-    # DEBUG traces (stdout)
     print("[send] env_has_key=", bool(pk))
     print(f"[send] body.license_token={(token[:16] + '...') if token else None!r} plan={req_plan!r}")
 
@@ -116,26 +99,20 @@ def _require_valid_license(token: str, req_plan: str) -> dict[str, Any]:
         claims = verify_ms_license(token, pk)
     except LicenseError:
         print("[send] verify_failed")
-        # Be explicit about exception chaining (Ruff B904)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid license") from None
 
     print(f"[send] verified claims={claims}")
 
-    # exp check (epoch seconds)
     now = int(time.time())
     if claims.get("exp") is not None:
         try:
             exp = int(claims["exp"])
         except (TypeError, ValueError):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid license (bad exp)",
-            ) from None
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid license (bad exp)") from None
         if now >= exp:
             print(f"[send] reason=expired now={now} exp={exp}")
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid license (expired)")
 
-    # plan must match (canonical)
     try:
         req_plan_canon = normalize_plan(req_plan)
     except ValueError:
@@ -149,7 +126,7 @@ def _require_valid_license(token: str, req_plan: str) -> dict[str, Any]:
     return claims
 
 
-# ------------ Optional local pre-check (brand/quota) ------------
+# ------------ Tests helper (soft pre-checks) ------------
 def _enforce_before_send(
     plan: str,
     branding_opt_in: bool,
@@ -157,69 +134,117 @@ def _enforce_before_send(
     batch_size: int,
 ) -> tuple[bool, str | None]:
     """
-    Lightweight local enforcement to fail-fast before enqueue.
-    NOTE: The *authoritative* gate remains ensure_trial_remaining_or_403(...)
-    which persists/reads real usage. Here we just pre-check to avoid obvious failures.
+    Lightweight pre-check used by unit tests:
+    - Enforce branding for plans that require it
+    - Enforce soft quota using plan_quota()
+    NOTE: Authoritative gate is DB UPDATE ... WHERE ... RETURNING in _consume_quota_or_429.
     """
-    # Canonicalize & load rules
     try:
         canon_plan = normalize_plan(plan)
     except ValueError:
         return False, "Unknown plan"
 
-    quota = plan_quota(canon_plan)
-
-    # Quota check
-    if used_this_month + batch_size > quota:
-        return False, f"Quota exceeded: {used_this_month}+{batch_size}>{quota}"
-
-    # Branding check (e.g., Trial)
+    # Branding rule
     if plan_branding_required(canon_plan) and not branding_opt_in:
         return False, "Branding required for this plan"
 
+    # Quota rule (soft/local)
+    quota = plan_quota(canon_plan)
+    if used_this_month + batch_size > quota:
+        return False, f"Quota exceeded: {used_this_month}+{batch_size}>{quota}"
+
     return True, None
+
+
+# ------------ Authoritative DB quota/device gates ------------
+def _consume_quota_or_429(token: str, inc: int) -> tuple[int, int]:
+    """
+    Atomic quota consumption:
+      - Enterprise/unlimited: quota_total = 0 → always allowed
+      - Else: only allow when quota_used + inc <= quota_total
+    Returns (used, limit) after the update.
+    """
+    inc = max(1, int(inc))
+    with SessionLocal() as db:
+        row = (
+            db.execute(
+                text(
+                    """
+                    UPDATE licenses
+                    SET quota_used = quota_used + :inc
+                    WHERE token = :token
+                      AND (
+                            quota_total = 0
+                            OR quota_used + :inc <= quota_total
+                          )
+                    RETURNING quota_used, quota_total
+                    """
+                ),
+                {"inc": inc, "token": token},
+            )
+            .mappings()
+            .fetchone()
+        )
+        if not row:
+            raise HTTPException(status_code=429, detail="Quota exceeded")
+        db.commit()
+        return int(row["quota_used"]), int(row["quota_total"])
+
+
+def _enforce_device_limit_or_403(token: str) -> None:
+    """
+    Optional device-limit check. Only applies if licenses.max_devices > 0.
+    Safe to no-op if table/column exists but you don't use it.
+    """
+    with SessionLocal() as db:
+        rec = (
+            db.execute(
+                text(
+                    """
+                    SELECT
+                      l.max_devices AS maxd,
+                      COALESCE((
+                        SELECT COUNT(*) FROM license_devices d WHERE d.license_token = :t
+                      ), 0) AS bound
+                    FROM licenses l
+                    WHERE l.token = :t
+                    """
+                ),
+                {"t": token},
+            )
+            .mappings()
+            .fetchone()
+        )
+        if rec and rec["maxd"] and int(rec["maxd"]) > 0 and int(rec["bound"]) >= int(rec["maxd"]):
+            raise HTTPException(status_code=403, detail="Device limit reached")
 
 
 # ------------ Route ------------
 @router.post("/api/campaigns/send")
 async def send_campaign(req: SendRequest):
-    # Validate license and canonicalize plan
+    # 1) Verify license + canonicalize plan
     claims = _require_valid_license(req.license_token, req.plan)
     plan = normalize_plan(req.plan)
 
-    # Identify user/device for server-side usage accounting
-    user_id = str(claims.get("sub") or "dev-user")
-    device_id = req.device_id
+    user_id = str(claims.get("sub") or "dev-user")  # kept for future audit
+    device_id = req.device_id  # kept for future audit
 
     batch_size = len(req.audience)
 
-    # ---- Fast local pre-check (non-authoritative) ----
-    # If you have a function to fetch current usage, plug it here.
-    # For now we assume 0 (the authoritative guard is below).
-    pre_ok, pre_err = _enforce_before_send(
-        plan=plan,
-        branding_opt_in=bool(req.branding_opt_in),
-        used_this_month=0,  # <-- if you have usage, set it here
-        batch_size=batch_size,
-    )
-    if not pre_ok:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=pre_err)
+    # 2) (Optional) Device gate first
+    # _enforce_device_limit_or_403(req.license_token)
 
-    # ---- Authoritative gate: DB-backed usage/branding rules ----
-    # This should increment/validate remaining credits and 403 when exceeded.
-    ensure_trial_remaining_or_403(
-        user_id=user_id, device_id=device_id, plan=plan, batch_size=batch_size, license_token=req.license_token
-    )
+    # 3) Authoritative atomic quota consumption (replaces ensure_trial_remaining_or_403)
+    used, limit = _consume_quota_or_429(req.license_token, batch_size)
 
-    # ---- Footer logic (config-driven) ----
+    # 4) Footer logic
     must_force_footer = _force_footer(plan)
     footer = BRANDING_TRIAL if must_force_footer else (BRANDING_PRO if req.branding_opt_in else None)
 
-    # ---- Build jobs ----
+    # 5) Build jobs
     jobs: list[dict[str, Any]] = []
     for row in req.audience:
         name = (row.name or "").strip()
-        # Allow per-recipient message override; else template
         if row.message and row.message.strip():
             base_text = row.message.strip()
             short_url = (row.short_url or "").strip()
@@ -231,9 +256,7 @@ async def send_campaign(req: SendRequest):
                 req.message_template,
                 {"name": name, "short_url": short_url},
             )
-
         final_text = _inject_footer(base_text, footer)
-
         jobs.append(
             {
                 "to": row.phone,
@@ -243,11 +266,13 @@ async def send_campaign(req: SendRequest):
                     "branding": bool(footer),
                     "locale": req.locale,
                     "ts": datetime.utcnow().isoformat() + "Z",
+                    "user_id": user_id,
+                    "device_id": device_id,
                 },
             }
         )
 
-    # ---- Enqueue ----
+    # 6) Enqueue
     rate_mode: str = (req.rate_mode or "smart").strip().lower()
     enq_result = await enqueue_messages(jobs, rate_mode=rate_mode)
 
@@ -256,4 +281,7 @@ async def send_campaign(req: SendRequest):
         "failed": enq_result.failed_count,
         "brandingApplied": bool(footer),
         "plan": plan,
+        # ✅ QA helpers — remove later if you prefer
+        "used": used,
+        "limit": limit,
     }
