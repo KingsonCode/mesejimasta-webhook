@@ -11,8 +11,7 @@ services:
       POSTGRES_DB: mesejimasta
       POSTGRES_USER: meseji
       POSTGRES_PASSWORD: meseji
-    ports:
-      - "5432:5432"
+    # 👉 Hakuna host port hapa, tunaitumia tu ndani ya Docker network
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -20,6 +19,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    restart: unless-stopped
 
   # =======================
   # PROD
@@ -27,28 +27,42 @@ services:
   webhook:
     build: .
     image: mesejimasta/webhook:local
+
+    # Host port kwa webhook ni 8002 (container bado 8001)
     ports:
-      - "${HOST_PORT:-8001}:8001"
+      - "${HOST_PORT:-8002}:8001"
+
+    # 🔐 Prod secrets (WhatsApp, DB, n.k.) zitawekwa hapa
+    env_file:
+      - .env.prod
+
     environment:
-      # --- Runtime (prod) ---
+      # --- Runtime (prod local) ---
       RELOAD: "0"
       WORKERS: "${WORKERS:-2}"
       MM_DEBUG: "${MM_DEBUG:-0}"
       MM_BOOTSTRAP_DB: "${MM_BOOTSTRAP_DB:-0}"
 
+      # 🔥 Muhimu: usipige DB ping kwenye startup kwa env ya local
+      MM_SKIP_DB_PING: "1"
+
       # --- DB ---
+      # KAMA hutaki kuathiriwe na DATABASE_URL ya system env,
+      # unaweza kuweka pia kwenye .env.prod:
+      # DATABASE_URL=postgresql+psycopg://meseji:meseji@db:5432/mesejimasta
       DATABASE_URL: "${DATABASE_URL:-postgresql+psycopg://meseji:meseji@db:5432/mesejimasta}"
 
-      # --- License / misc (override via env_file or secrets) ---
+      # --- License / misc ---
       PYTHONUNBUFFERED: "1"
       TZ: "${TZ:-Africa/Dar_es_Salaam}"
       MM_LICENSE_BYPASS: "${MM_LICENSE_BYPASS:-0}"
       MM_TRIAL_BYPASS: "${MM_TRIAL_BYPASS:-0}"
       LICENSE_PUBLIC_KEY_B64: "${LICENSE_PUBLIC_KEY_B64:-+p1l5SdLdn0wCSI+HVuUmZCgXtsF+ALnXKAI06/SbZc=}"
 
-    # (optional) put prod secrets here
-    # env_file:
-    #   - .env.prod
+      # --- WhatsApp Cloud API (PROD) ---
+      # Token & IDs zinatoka .env.prod kupitia env_file
+      # Hapa hatutumii ${WHATSAPP_*} ili kuepuka warning za "not set"
+      WHATSAPP_API_VERSION: "v17.0"
 
     depends_on:
       - db
@@ -70,7 +84,6 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
-
     restart: unless-stopped
     profiles: ["prod"]
 
@@ -83,31 +96,24 @@ services:
     ports:
       - "${DEV_HOST_PORT:-9001}:8001"
     environment:
-      # --- Runtime (dev) ---
       RELOAD: "1"
-      WORKERS: "1"                     # muhimu kwa reload
-      UVICORN_RELOAD_DIRS: "/app/app"  # angalia source dir
-      MM_DEBUG: "${MM_DEBUG:-1}"       # wezesha /debug/* dev
-      MM_SKIP_DB_PING: "1"             # epuka ping fail wakati DB inawashwa
-
-      # --- DB ---
+      WORKERS: "1"
+      UVICORN_RELOAD_DIRS: "/app/app"
+      MM_DEBUG: "${MM_DEBUG:-1}"
+      MM_SKIP_DB_PING: "1"
       DATABASE_URL: "${DATABASE_URL:-postgresql+psycopg://meseji:meseji@db:5432/mesejimasta}"
-
-      # --- License / misc ---
       PYTHONUNBUFFERED: "1"
       TZ: "${TZ:-Africa/Dar_es_Salaam}"
       MM_LICENSE_BYPASS: "${MM_LICENSE_BYPASS:-1}"
       MM_TRIAL_BYPASS: "${MM_TRIAL_BYPASS:-1}"
       LICENSE_PUBLIC_KEY_B64: "${LICENSE_PUBLIC_KEY_B64:-+p1l5SdLdn0wCSI+HVuUmZCgXtsF+ALnXKAI06/SbZc=}"
+      WHATSAPP_API_VERSION: "${WHATSAPP_API_VERSION:-v17.0}"
     env_file:
       - .env.dev
-
     volumes:
       - ./:/app
-
     depends_on:
       - db
-
     healthcheck:
       test:
         - CMD-SHELL
@@ -125,7 +131,6 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
-
     restart: unless-stopped
     profiles: ["dev"]
 

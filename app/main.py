@@ -13,6 +13,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.httpsredirect import HTTPSRedirectMiddleware
 from starlette.types import ASGIApp
 
+# 🚀 API router ya campaigns (MVP ya /api/messages/send)
+from app.api import campaigns as campaigns_api
+
 # Optional ProxyHeaders (older Starlette fallback)
 try:
     from starlette.middleware.proxy_headers import ProxyHeadersMiddleware  # type: ignore
@@ -24,6 +27,7 @@ from app.db.session import SessionLocal, db_ping, engine
 from app.routes.admin import router as admin_router
 from app.routes.campaigns import router as campaigns_router
 from app.routes.license import router as license_router
+from app.routes.messages import router as messages_router  # ya zamani, tunaiacha
 from app.routes.public import router as public_router
 
 app = FastAPI(title="MesejiMasta Webhook")
@@ -149,8 +153,13 @@ if settings.MM_DEBUG:
 # Routers
 # ──────────────────────────────────────────────────────────────────────────────
 app.include_router(public_router)
-app.include_router(license_router)  # /api/license/activate, /api/license/usage
-app.include_router(campaigns_router)
+app.include_router(license_router)  # /api/license/...
+app.include_router(campaigns_router)  # routes za zamani za campaigns
+app.include_router(messages_router)  # routes nyingine za messages (kama zipo)
+
+# 🚀 NEW: MVP endpoint ya /api/messages/send kutoka app.api.campaigns
+app.include_router(campaigns_api.router)
+
 app.include_router(admin_router)  # /api/admin/metrics (+ plan filter)
 
 # ──────────────────────────────────────────────────────────────────────────────
