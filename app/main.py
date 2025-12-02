@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import importlib
 import os
+from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -13,8 +15,19 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.httpsredirect import HTTPSRedirectMiddleware
 from starlette.types import ASGIApp
 
-# 🚀 API router ya campaigns (MVP ya /api/messages/send)
+# 🚀 API router ya kampeni / messages (MVP ya /api/messages/send)
 from app.api import campaigns as campaigns_api
+
+# ──────────────────────────────────────────────────────────────
+# Load .env from repo root (…/mesejimasta_app/.env)
+# ──────────────────────────────────────────────────────────────
+BASE_DIR = Path(__file__).resolve().parent.parent  # → D:/PythonProjects/mesejimasta_app
+load_dotenv(BASE_DIR / ".env", override=True)  # ensures MM_DEBUG + WhatsApp vars are loaded
+
+print("USING MAIN.PY FROM:", __file__)
+print("ENV ROOT:", BASE_DIR)
+print("MM_DEBUG:", os.getenv("MM_DEBUG"))
+print("PHONE:", os.getenv("WHATSAPP_PHONE_NUMBER_ID") or os.getenv("PHONE_NUMBER_ID"))
 
 # Optional ProxyHeaders (older Starlette fallback)
 try:
@@ -27,14 +40,13 @@ from app.db.session import SessionLocal, db_ping, engine
 from app.routes.admin import router as admin_router
 from app.routes.campaigns import router as campaigns_router
 from app.routes.license import router as license_router
-from app.routes.messages import router as messages_router  # ya zamani, tunaiacha
 from app.routes.public import router as public_router
 
 app = FastAPI(title="MesejiMasta Webhook")
 
-# ──────────────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────
 # Proxy/TLS awareness
-# ──────────────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────
 if settings.TRUST_X_FORWARDED and ProxyHeadersMiddleware is not None:
     app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")  # type: ignore[arg-type]
 
@@ -44,19 +56,30 @@ if settings.FORCE_HTTPS:
 # ──────────────────────────────────────────────────────────────────────────────
 # CORS (ENV + local dev origins)
 # ──────────────────────────────────────────────────────────────────────────────
-dev_origins = ["http://localhost:3030", "http://127.0.0.1:3030"]
+dev_origins = [
+    "http://localhost:3030",
+    "http://127.0.0.1:3030",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
 env_origins = settings.CORS_ALLOW_ORIGINS or []
-allow_origins = list(dict.fromkeys([*env_origins, *dev_origins]))  # dedupe, keep order
+# dedupe, keep order
+allow_origins = list(dict.fromkeys([*env_origins, *dev_origins]))
+
+if not allow_origins:
+    allow_origins = ["*"]
 
 allow_methods = settings.CORS_ALLOW_METHODS or ["*"]
 allow_headers = settings.CORS_ALLOW_HEADERS or ["*"]
+allow_credentials = settings.CORS_ALLOW_CREDENTIALS
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
-    allow_credentials=settings.CORS_ALLOW_CREDENTIALS,
-    allow_methods=allow_methods if allow_methods != ["*"] else ["*"],
-    allow_headers=allow_headers if allow_headers != ["*"] else ["*"],
+    allow_credentials=allow_credentials,
+    allow_methods=["*"] if allow_methods == ["*"] else allow_methods,
+    allow_headers=["*"] if allow_headers == ["*"] else allow_headers,
 )
 
 
@@ -110,7 +133,27 @@ if settings.MM_DEBUG:
     @app.get("/debug/env")
     def debug_env() -> dict[str, Any]:
         pk = os.getenv("LICENSE_PUBLIC_KEY_B64") or os.getenv("PUBLIC_KEY_B64") or ""
-        return {"has_key": bool(pk), "key_len": len(pk)}
+        phone_id = (
+            os.getenv("WHATSAPP_PHONE_NUMBER_ID")
+            or os.getenv("WHATSAPP_WABA_PHONE_ID")
+            or os.getenv("WHATSAPP_PHONE_ID")
+            or ""
+        )
+        token = os.getenv("WHATSAPP_CLOUD_TOKEN") or os.getenv("WHATSAPP_TOKEN") or ""
+
+        return {
+            "mm_debug": settings.MM_DEBUG,
+            "license_key": {
+                "has_key": bool(pk),
+                "key_len": len(pk),
+            },
+            "whatsapp": {
+                "phone_id_present": bool(phone_id),
+                "phone_id_len": len(phone_id),
+                "token_present": bool(token),
+                "token_len": len(token),
+            },
+        }
 
     @app.post("/debug/verify")
     def debug_verify(payload: DebugVerifyPayload) -> dict[str, Any]:
@@ -154,13 +197,15 @@ if settings.MM_DEBUG:
 # ──────────────────────────────────────────────────────────────────────────────
 app.include_router(public_router)
 app.include_router(license_router)  # /api/license/...
-app.include_router(campaigns_router)  # routes za zamani za campaigns
-app.include_router(messages_router)  # routes nyingine za messages (kama zipo)
+app.include_router(campaigns_router)  # legacy campaigns (zipo zikihitajika)
+
+# app.include_router(messages_router)  # DISABLED: ilikuwa inashikilia /api/messages/send na kuleta 422
 
 # 🚀 NEW: MVP endpoint ya /api/messages/send kutoka app.api.campaigns
 app.include_router(campaigns_api.router)
 
 app.include_router(admin_router)  # /api/admin/metrics (+ plan filter)
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Optional: DB bootstrap for quick dev (DISABLE in prod)
