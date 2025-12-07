@@ -64,10 +64,20 @@ def upgrade() -> None:
             op.drop_column("licenses", "quota_remaining")
 
     # 4) Remove server_default after data migration (if columns exist)
-    if _has_column(bind, "licenses", "quota_total"):
-        op.alter_column("licenses", "quota_total", server_default=None)
-    if _has_column(bind, "licenses", "quota_used"):
-        op.alter_column("licenses", "quota_used", server_default=None)
+    #    NOTE: SQLite haina ALTER COLUMN DROP DEFAULT, kwa hiyo ziruke huko.
+    if dialect != "sqlite":
+        if _has_column(bind, "licenses", "quota_total"):
+            op.alter_column(
+                table_name="licenses",
+                column_name="quota_total",
+                server_default=None,
+            )
+        if _has_column(bind, "licenses", "quota_used"):
+            op.alter_column(
+                table_name="licenses",
+                column_name="quota_used",
+                server_default=None,
+            )
 
 
 def downgrade() -> None:
@@ -77,7 +87,10 @@ def downgrade() -> None:
 
     # 1) Recreate old column if missing
     if not _has_column(bind, "licenses", "quota_remaining"):
-        op.add_column("licenses", sa.Column("quota_remaining", sa.Integer(), nullable=True))
+        op.add_column(
+            "licenses",
+            sa.Column("quota_remaining", sa.Integer(), nullable=True),
+        )
 
     # 2) Backfill from new columns (only if both exist)
     if _has_column(bind, "licenses", "quota_total") and _has_column(bind, "licenses", "quota_used"):
@@ -105,4 +118,4 @@ def downgrade() -> None:
             if _has_column(bind, "licenses", "quota_used"):
                 op.drop_column("licenses", "quota_used")
             if _has_column(bind, "licenses", "quota_total"):
-                op.drop_column("licenses", "quota_total")
+                op.drop_column("quota_total")  # type: ignore

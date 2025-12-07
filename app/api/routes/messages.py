@@ -1,4 +1,4 @@
-# app/api/campaigns.py
+# app/api/routes/messages.py
 from __future__ import annotations
 
 import logging
@@ -14,7 +14,7 @@ from app.db.session import SessionLocal
 
 logger = logging.getLogger(__name__)
 
-print("MM_DEBUG USING CAMPAIGNS MODULE FROM:", __file__)
+print("MM_DEBUG USING MESSAGES ROUTER FROM:", __file__)
 
 
 def get_db() -> Generator[Session, None, None]:

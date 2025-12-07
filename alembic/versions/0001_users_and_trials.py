@@ -24,7 +24,13 @@ def upgrade():
             sa.Column("full_name", sa.String()),
             sa.Column("phone", sa.String()),
             sa.Column("password_hash", sa.Text()),
-            sa.Column("created_at", sa.DateTime(), nullable=False, server_default=sa.text("now()")),
+            # FIX: tumetumia CURRENT_TIMESTAMP ambayo inakubalika na SQLite + Postgres
+            sa.Column(
+                "created_at",
+                sa.DateTime(),
+                server_default=sa.text("CURRENT_TIMESTAMP"),
+                nullable=False,
+            ),
         )
 
     # ensure index on users(email)
@@ -47,7 +53,13 @@ def upgrade():
             sa.Column("quota", sa.Integer(), nullable=False, server_default="100"),
             sa.Column("consumed", sa.Integer(), nullable=False, server_default="0"),
             sa.Column("status", sa.String(), nullable=False, server_default="active"),
-            sa.Column("issued_at", sa.DateTime(), nullable=False, server_default=sa.text("now()")),
+            # FIX: badala ya now(), tumetumia CURRENT_TIMESTAMP kwa compatibility na SQLite
+            sa.Column(
+                "issued_at",
+                sa.DateTime(),
+                nullable=False,
+                server_default=sa.text("CURRENT_TIMESTAMP"),
+            ),
             sa.Column("expires_at", sa.DateTime()),
             sa.Column("license_token", sa.Text(), unique=True),
         )

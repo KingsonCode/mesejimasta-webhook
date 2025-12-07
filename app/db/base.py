@@ -1,8 +1,13 @@
-# app/db/base.py
+# mesejimasta_site/webhook/app/db/base.py
+from __future__ import annotations
+
 from sqlalchemy.orm import DeclarativeBase
 
 
 class Base(DeclarativeBase):
-    """Shared SQLAlchemy declarative base for all models."""
+    """
+    Shared SQLAlchemy Declarative Base for all models.
+    Every ORM model must inherit from this Base.
+    """
 
     pass
