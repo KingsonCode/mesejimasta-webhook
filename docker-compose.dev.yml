@@ -1,0 +1,28 @@
+services:
+  webhook-dev:
+    build: .
+    image: mesejimasta/webhook:dev
+    profiles: ["dev"]
+
+    ports:
+      - "9001:8001"
+
+    env_file:
+      - .env.dev
+
+    environment:
+      RELOAD: "1"
+      WORKERS: "1"
+      MM_DEBUG: "1"
+      MM_SKIP_DB_PING: "1"
+      DATABASE_URL: postgresql+psycopg://meseji:meseji@db:5432/mesejimasta
+      PYTHONUNBUFFERED: "1"
+
+    volumes:
+      - ./:/app
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    restart: unless-stopped

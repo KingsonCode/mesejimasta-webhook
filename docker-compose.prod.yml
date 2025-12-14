@@ -1,23 +1,27 @@
-
 services:
   webhook:
     build: .
-    image: mesejimasta/webhook:local
-    container_name: mm-webhook
+    image: mesejimasta/webhook:prod
+    container_name: mesejimasta_webhook
+    profiles: ["prod"]
 
-    # External port inatoka .env.prod; ikikosekana itatumia 8002
+    env_file:
+      - .env.prod
+    
+    environment:
+      MM_SKIP_DB_PING: "1"
+
+
     ports:
       - "${HOST_PORT:-8002}:8001"
 
-    # Soma env zote za prod hapa
-    env_file:
-      - ./.env.prod
+    depends_on:
+      db:
+        condition: service_healthy
 
-    # (Option) tumia key ya file kama ume-set LICENSE_PUBLIC_KEY_FILE=/run/secrets/license_public
     volumes:
       - ./secrets/license_public:/run/secrets/license_public:ro
 
-    # Healthcheck ya prod (debug zimezimwa)
     healthcheck:
       test:
         - CMD-SHELL
@@ -26,7 +30,7 @@ services:
           import urllib.request, sys
           try:
               urllib.request.urlopen("http://127.0.0.1:8001/health", timeout=2)
-              print("ok"); sys.exit(0)
+              sys.exit(0)
           except Exception:
               sys.exit(1)
           PY
@@ -34,20 +38,12 @@ services:
       timeout: 3s
       retries: 3
 
-    # Hardening ndogo
     ulimits:
       nofile:
         soft: 65536
         hard: 65536
+
     security_opt:
       - no-new-privileges:true
 
-    # NB: 'deploy' hutumika Swarm pekee; docker compose (non-swarm) hui-ignore.
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: "512M"
-
     restart: unless-stopped
-    profiles: ["prod"]
